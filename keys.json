@@ -1,0 +1,9 @@
+{
+  "layout:Mas_Wawan_Harness": {
+    "alt-z": "pane.zoom",
+    "ctrl-shift-g": "harness-panel.balance",
+    "ctrl-alt-n": "harness-panel.add",
+    "ctrl-shift-x": "harness-panel.close-focused-pane",
+    "ctrl-shift-w": "harness-panel.close-focused-tab"
+  }
+}

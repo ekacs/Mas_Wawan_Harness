@@ -1,0 +1,170 @@
+{
+  "id": "root",
+  "type": "row",
+  "title": "Mas_Wawan_Harness",
+  "preview": "mods/harness-panel/preview.svg",
+  "theme": "graphite",
+  "colors": {
+    "accent": "#7aa2f7"
+  },
+  "font_size": 13,
+  "ui_font": "Geist",
+  "terminal_padding": [
+    8,
+    8
+  ],
+  "background": "chrome",
+  "divider": {
+    "width": 1,
+    "color": "border"
+  },
+  "options": {
+    "auto_balance": {
+      "kind": "switch",
+      "label": "Susun grid otomatis",
+      "description": "Seimbangkan ulang ukuran pane di tab Workers setiap jumlah pane berubah.",
+      "default": true
+    },
+    "pane_gaps": {
+      "kind": "choice",
+      "label": "Jarak antar pane",
+      "default": "6",
+      "choices": [
+        {
+          "value": "0",
+          "label": "Tanpa jarak"
+        },
+        {
+          "value": "4",
+          "label": "4 px"
+        },
+        {
+          "value": "6",
+          "label": "6 px"
+        },
+        {
+          "value": "10",
+          "label": "10 px"
+        }
+      ],
+      "set": {
+        "0": {
+          "main": {
+            "content": {
+              "pane": {
+                "gap": 0
+              }
+            }
+          }
+        },
+        "4": {
+          "main": {
+            "content": {
+              "pane": {
+                "gap": 4
+              }
+            }
+          }
+        },
+        "6": {
+          "main": {
+            "content": {
+              "pane": {
+                "gap": 6
+              }
+            }
+          }
+        },
+        "10": {
+          "main": {
+            "content": {
+              "pane": {
+                "gap": 10
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "children": [
+    {
+      "id": "sidebar",
+      "type": "column",
+      "size": {
+        "px": 336
+      },
+      "min": 260,
+      "max": 480,
+      "divider": {
+        "width": 1,
+        "color": "border"
+      },
+      "children": [
+        {
+          "id": "harness",
+          "type": "block",
+          "size": {
+            "weight": 1
+          },
+          "min": 0,
+          "content": {
+            "mod": "harness-panel"
+          }
+        }
+      ]
+    },
+    {
+      "id": "work",
+      "type": "column",
+      "size": {
+        "weight": 1
+      },
+      "children": [
+        {
+          "id": "tabs",
+          "type": "block",
+          "size": {
+            "px": 36
+          },
+          "window_drag": true,
+          "background": "chrome",
+          "content": {
+            "mod": "harness-tabs"
+          }
+        },
+        {
+          "id": "main",
+          "type": "block",
+          "background": "chrome",
+          "padding": 6,
+          "content": {
+            "tab": "active",
+            "pane": {
+              "gap": 6,
+              "radius": 8,
+              "background": "background",
+              "border": {
+                "width": 1,
+                "color": "border"
+              },
+              "focus": {
+                "width": 1,
+                "color": "accent"
+              },
+              "focus_lone": false,
+              "lone": true,
+              "header": {
+                "content": {
+                  "mod": "harness-pane"
+                },
+                "height": 28,
+                "position": "top"
+              }
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
