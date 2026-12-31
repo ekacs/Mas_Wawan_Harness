@@ -3,3 +3,6 @@ __pycache__/
 *.pyo
 .DS_Store
 *.tmp
+gpui-kit.d.ts
+herdr.d.ts
+jsconfig.json
