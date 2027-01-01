@@ -11,6 +11,7 @@ A multi-agent **Coordinator + Workers** harness layout for [Herdr](https://herdr
 - **Real pane Workers (not sub-agents), up to 13 in parallel.** Workers have `parent = null` in `herdr-core` and get their own panes in one `Workers` tab per workspace, arranged in an automatically balanced grid where every pane has equal area. Default worker CLI follows whatever CLI the Coordinator was opened with.
 - **Workers may spawn sub-agents.** A worker can delegate subtasks to background `hc run` sub-agents of its own to go faster — those stay hidden sub-agents of that worker (shown as a `{n} sub-agen` badge), while worker count stays capped at 13.
 - **Menubar sidebar (one view at a time — never crowded):**
+  - `SPACES` box (above the menubar pages, always visible on `Utama`, `Riwayat`, and `Penggunaan`) — shows the active space name and folder plus a clickable list of every open space with its folder and tab count. Click a row to switch spaces, **+ Space** to create one (type a name inline or pick a folder), **✎** to rename, and **×** to close with Herdr's confirmation dialog (the close button is hidden when only one space remains). Click the `SPACES` header to collapse or expand the list. `Alt+1` to `Alt+9` also jump straight to spaces 1–9.
   - `Utama` — current workspace Coordinator card, mode toggle, all-workspace coordinators switcher, and workers for this space (`+ Worker`, `Rename`, `Zoom`, `Close`). Custom-named workers display `<nama> · W<slot>` so slot numbers stay clear.
   - `Riwayat` — work history across all workspaces with folder links that open your OS file explorer and 6 color + text status badges (`Sedang bekerja`, `Antri`, `Idle`, `Menunggu konfirmasi`, `Selesai`, `Error`). Includes `Update Obsidian`.
   - `Penggunaan` — token count, cost `$`, and active time (`X hari Y jam Z menit`) per project and total across all projects, computed from local OpenCode and Antigravity logs.
@@ -25,7 +26,7 @@ A multi-agent **Coordinator + Workers** harness layout for [Herdr](https://herdr
   - Path B uses the official Herdr TUI plugin `permgps.telegram-agents` to run one forum topic per TUI agent inside a Telegram group with Topics enabled. An optional helper, [`harness-tg-alias`](./integrations/telegram-alias/), maps AI Harness names onto TUI tab labels so topic titles follow your renames.
   - Docs: [docs/TELEGRAM-INTEGRATION.md](./docs/TELEGRAM-INTEGRATION.md) (English, technical + Mermaid flows) and [docs/PANDUAN-TELEGRAM.md](./docs/PANDUAN-TELEGRAM.md) (Bahasa Indonesia, step by step).
 
-- **Herdr TUI theme (`herdr-tui/`):** matching theme config for the standalone `herdr` terminal TUI (`herdr-tui/config.toml` + [`herdr-tui/README.md`](./herdr-tui/README.md)), mapping the graphite chrome, `#7aa2f7` accent, and `STATUS_META` status colors via `[theme.custom]` and `[ui]`, plus optional `herdr integration install opencode` and `herdr` skill setup.
+- **Herdr TUI theme (`herdr-tui/`):** matching theme config for the standalone `herdr` terminal TUI (`herdr-tui/config.toml` + [`herdr-tui/README.md`](./herdr-tui/README.md)), mapping the graphite chrome, `#7aa2f7` accent, and `STATUS_META` status colors via `[theme.custom]` and `[ui]`. It also keeps workspace headers visible in the sidebar (`agent_panel_sort = "spaces"` and `[ui.sidebar.spaces]`) and binds easy workspace switching, creation, renaming, and closing keys. Optional `herdr integration install opencode` and `herdr` skill setup are covered in the guide.
 
 > **Language note:** the interface labels and built-in agent instructions are in **Indonesian** (`Utama`, `Riwayat`, `Penggunaan`, `Sedang bekerja`, etc.) — part of the original design. See `RECIPE.md` for exact string locations if you want to localize them.
 
@@ -70,7 +71,7 @@ herdr-app do layout.switch '{"name":"Mas_Wawan_Harness"}'
 
 ### Optional: Herdr TUI theme
 
-To also theme the standalone `herdr` terminal TUI, see [`herdr-tui/README.md`](./herdr-tui/README.md) (merge `herdr-tui/config.toml` into `~/.config/herdr/config.toml`, then run `herdr config check` and `herdr server reload-config`).
+To also theme the standalone `herdr` terminal TUI, see [`herdr-tui/README.md`](./herdr-tui/README.md) (merge `herdr-tui/config.toml` into `~/.config/herdr/config.toml`, then run `herdr config check` and `herdr server reload-config`). The TUI config includes space headers in the sidebar and workspace shortcuts (`Alt+1`–`Alt+9`, `Ctrl+B` `w` picker, `Ctrl+B` `Shift+N` new workspace, `Ctrl+B` `Shift+D` close with confirmation); see [Spaces in TUI](./herdr-tui/README.md#spaces-in-tui) and the Indonesian guide [`herdr-tui/CARA-PAKAI-TUI.md`](./herdr-tui/CARA-PAKAI-TUI.md).
 
 ### Optional: Telegram integration
 

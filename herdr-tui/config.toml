@@ -38,11 +38,13 @@ status_indicators = "symbols"
 # Keep sidebar open and slightly wider for agent labels (default 26, range 18..36)
 sidebar_width = 30
 sidebar_min_width = 20
-sidebar_max_width = 36
+sidebar_max_width = 40
+confirm_close = true
+prompt_new_workspace_name = true
 sidebar_start_collapsed = false
 sidebar_collapsed_mode = "compact"
-# Attention queue: agents that need confirmation (blocked) or recently finished sort first
-agent_panel_sort = "priority"
+# Group sidebar by space so space headers stay visible ("priority" hides space headers into a flat queue)
+agent_panel_sort = "spaces"
 # Clean internal split dividers (#2c2e31 via surface_dim) without an extra outer window frame
 pane_borders = "auto"
 pane_outer_borders = false
@@ -64,3 +66,20 @@ rows = [
 # Additional non-conflicting agent navigation (both unbound by default; no default key overwritten)
 next_agent = "prefix+a"
 previous_agent = "prefix+shift+a"
+# Space (workspace) management in TUI (prefix = Ctrl+B)
+new_workspace = "prefix+shift+n"
+close_workspace = "prefix+shift+d"
+rename_workspace = "prefix+shift+w"
+workspace_picker = "prefix+w"
+previous_workspace = "prefix+["
+next_workspace = "prefix+]"
+switch_workspace = "alt+1..9"
+toggle_sidebar = "prefix+b"
+
+[ui.sidebar.spaces]
+row_gap = 0
+# Space header rows in the sidebar: status icon + space name in AI Harness accent, then state + branch
+rows = [
+  ["state_icon", { token = "workspace", fg = "#7aa2f7", bold = true }],
+  ["state_text", "branch"],
+]

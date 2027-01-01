@@ -1,7 +1,7 @@
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, ScrollHandle } from "gpui-base";
 import {
-  spaces, panes, agents, terminals, theme, run, notify, exec,
+  spaces, panes, agents, terminals, theme, run, notify, exec, pickFolder,
   checking, window, layoutOptions, appHome, nextCommand, home,
 } from "herdr";
 import { coordinatorCloseBlockReason, tabCloseBlockReason } from "./guard.js";
@@ -90,6 +90,7 @@ export default class HarnessPanel extends View {
       if (m === "utama" || m === "riwayat" || m === "usage") this.activeMenu = m;
     } catch {}
     this.scrollUtama = ScrollHandle.new();
+    this.scrollSpaces = ScrollHandle.new();
     this.scrollRiwayat = ScrollHandle.new();
     this.scrollUsage = ScrollHandle.new();
 
@@ -122,6 +123,18 @@ export default class HarnessPanel extends View {
     this.renameInput.on("submit", (_e, cx2) => { this.submitRename(cx2); });
     this.renameInput.on("focus", () => { this.renameFocused = true; });
     this.renameInput.on("blur", () => { this.renameFocused = false; });
+
+    this.spaceListOpen = true;
+    try {
+      if (localStorage.getItem("harness.spaceListOpen") === "0") this.spaceListOpen = false;
+    } catch {}
+    this.spaceAddOpen = false;
+    this.spaceNameFocused = false;
+    this.spaceNameInput = InputState.new({ placeholder: "Nama space baru (opsional)…" });
+    this.spaceNameInput.on("change", (_e, cx2) => cx2.notify());
+    this.spaceNameInput.on("submit", (_e, cx2) => { this.submitNewSpace(cx2); });
+    this.spaceNameInput.on("focus", () => { this.spaceNameFocused = true; });
+    this.spaceNameInput.on("blur", () => { this.spaceNameFocused = false; });
 
     this.handle = cx.focus_handle();
     if (!checking()) {
@@ -590,13 +603,144 @@ export default class HarnessPanel extends View {
       .child(labelText);
   }
 
+  toggleSpaceList(cx) {
+    this.spaceListOpen = !this.spaceListOpen;
+    try { localStorage.setItem("harness.spaceListOpen", this.spaceListOpen ? "1" : "0"); } catch {}
+    if (this.spaceListOpen) this.spaceAddOpen = false;
+    cx?.notify();
+  }
+
+  toggleSpaceAdd(cx) {
+    this.spaceAddOpen = !this.spaceAddOpen;
+    this.error = null;
+    if (this.spaceAddOpen) {
+      this.spaceListOpen = true;
+      try { localStorage.setItem("harness.spaceListOpen", "1"); } catch {}
+      try { this.spaceNameInput.focus(); } catch {}
+    } else {
+      try { this.spaceNameInput.blur(); } catch {}
+    }
+    cx?.notify();
+  }
+
+  closeSpaceAdd(cx) {
+    this.spaceAddOpen = false;
+    try { this.spaceNameInput.blur(); } catch {}
+    cx?.notify();
+  }
+
+  submitNewSpace(cx, folderOverride) {
+    const name = (this.spaceNameInput.value() || "").trim();
+    const cur = spaces().find(s => s.active);
+    const args = {};
+    if (name) args.name = name;
+    if (folderOverride && (!cur || !cur.machine)) args.folder = folderOverride;
+    run("space.new", args);
+    this.spaceAddOpen = false;
+    try { this.spaceNameInput.set_value(""); } catch {}
+    try { this.spaceNameInput.blur(); } catch {}
+    cx?.notify();
+  }
+
+  pickSpaceFolderAndCreate(cx) {
+    cx.spawn(async (cx2) => {
+      try {
+        const folder = await pickFolder({ prompt: "Pilih folder space baru" });
+        if (folder) this.submitNewSpace(cx2, folder);
+      } catch (e) {
+        this.error = String(e).slice(0, 200);
+      }
+      cx2.notify();
+    });
+  }
+
+  buildSpaceBar(t, sp) {
+    const all = spaces();
+    const homeDir = home();
+    const dispFolder = (p) => {
+      const sh = shortHome(p, homeDir);
+      return sh && sh !== "~" ? sh : (p || sh);
+    };
+    const box = v_flex().w_full().flex_none().p(6).gap(5).rounded(8).bg(t.raised).border_1().border_color(t.border);
+
+    box.child(h_flex().w_full().items_center().gap(5)
+      .child(h_flex().id("space-list-toggle").flex_1().min_w(0).h(24).items_center().gap(5)
+        .on_click((_e, c) => this.toggleSpaceList(c))
+        .child(div().flex_none().text_size(9.5).text_color(t.dim).child(this.spaceListOpen ? "▾" : "▸"))
+        .child(div().flex_none().text_size(10.5).font_semibold().text_color(t.foreground).child("SPACES"))
+        .child(h_flex().flex_none().px(5).rounded(4).bg(t.background).text_size(9.5).text_color(t.muted).child(String(all.length)))
+        .child(div().flex_1().min_w(0).truncate().text_size(10.5).text_color(t.accent).child(sp.name)))
+      .child(this.smallBtn(t, "btn-space-new", this.spaceAddOpen ? "Tutup" : "+ Space", (c) => this.toggleSpaceAdd(c), { primary: !this.spaceAddOpen, allowWhenBusy: true })));
+
+    box.child(v_flex().w_full().px(1).gap(1)
+      .child(h_flex().w_full().items_center().gap(4)
+        .child(div().flex_none().text_size(10).text_color(t.dim).child("Space aktif:"))
+        .child(div().flex_1().min_w(0).truncate().text_size(11).font_medium().text_color(t.foreground).child(sp.name))
+        .when(Boolean(sp.branch), el => el.child(div().flex_none().text_size(9.5).text_color(t.dim).child(sp.branch))))
+      .child(div().w_full().truncate().text_size(9.5).text_color(t.dim).child(dispFolder(sp.folder))));
+
+    if (this.spaceAddOpen) {
+      box.child(v_flex().w_full().p(7).gap(5).rounded(6).bg(t.background).border_1().border_color(t.accent)
+        .on_mouse_down("left", (_e, c) => c.stop_propagation())
+        .on_click((_e, c) => c.stop_propagation())
+        .child(h_flex().w_full().items_center().justify_between()
+          .child(div().text_size(10.5).font_semibold().text_color(t.foreground).child("Space baru"))
+          .child(div().text_size(9.5).text_color(t.dim).child("Enter buat · Esc batal")))
+        .child(Input.new(this.spaceNameInput).w_full().h(32).px(8).rounded(6).border_1()
+          .border_color(this.spaceNameFocused ? t.accent : t.input).bg(t.background).text_size(12).text_color(t.foreground))
+        .child(div().w_full().text_size(9).text_color(t.dim).child("Kosongkan nama untuk memakai prompt nama Herdr. Tombol folder membuka pencari folder."))
+        .child(h_flex().w_full().gap(6).justify_end()
+          .child(this.smallBtn(t, "btn-space-cancel", "Batal", (c) => this.closeSpaceAdd(c), { allowWhenBusy: true }))
+          .child(this.smallBtn(t, "btn-space-pickfolder", "Folder…", (c) => this.pickSpaceFolderAndCreate(c), { allowWhenBusy: true }))
+          .child(this.smallBtn(t, "btn-space-create", "Buat", (c) => this.submitNewSpace(c, null), { primary: true, allowWhenBusy: true }))));
+    }
+
+    if (this.spaceListOpen && all.length > 0) {
+      const rows = v_flex().id("space-rows").w_full().h(Math.min(all.length, 4) * 40 + 4).min_h(0)
+        .overflow_y_scrollbar().track_scroll(this.scrollSpaces).gap(4).pr(1);
+      all.forEach((s, idx) => {
+        const tabCount = s.tabs && s.tabs.length ? s.tabs.length : 0;
+        const dotColor = s.active ? t.accent : (s.status ? STATUS_META[statusKeyOf(s.status)].color : t.dim);
+        const row = h_flex().w_full().h(36).flex_none().items_center().rounded(6).px(6).gap(4).border_1()
+          .when(s.active, el => el.bg(t.background).border_color(t.accent))
+          .when(!s.active, el => el.border_color(t.raised).hover(st => st.bg(t.hover)));
+
+        const mainBtn = h_flex().id(`space-pick-${s.id}`).flex_1().min_w(0).h_full().items_center().gap(6)
+          .on_click((_e, c) => { if (!s.active) { run("space.select", { id: s.id }); c.notify(); } })
+          .child(div().size(7).rounded(4).flex_none().bg(dotColor))
+          .child(v_flex().flex_1().min_w(0).gap(0)
+            .child(h_flex().w_full().items_center().gap(5)
+              .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(s.active ? t.accent : t.foreground)
+                .when(s.active, el => el.font_semibold()).child(s.name))
+              .when(s.active, el => el.child(div().flex_none().text_size(9).text_color(t.accent).child("aktif")))
+              .when(idx < 9, el => el.child(div().flex_none().text_size(9).text_color(t.dim).child(`Alt+${idx + 1}`))))
+            .child(div().w_full().truncate().text_size(9).text_color(t.dim)
+              .child(`${dispFolder(s.folder)} · ${tabCount} tab`)));
+
+        const actions = h_flex().flex_none().items_center().gap(1)
+          .child(h_flex().id(`space-rename-${s.id}`).w(22).h(24).flex_none().items_center().justify_center()
+            .rounded(4).text_size(11).text_color(t.dim).hover(st => st.text_color(t.foreground).bg(t.raised))
+            .on_click((_e, c) => { run("space.rename", { id: s.id }); c.notify(); })
+            .child("✎"));
+
+        if (all.length > 1) {
+          actions.child(h_flex().id(`space-close-${s.id}`).w(22).h(24).flex_none().items_center().justify_center()
+            .rounded(4).text_size(13).text_color(t.dim).hover(st => st.text_color(t.blocked).bg(t.raised))
+            .on_click((_e, c) => { run("space.close", { id: s.id }); c.notify(); })
+            .child("×"));
+        }
+
+        rows.child(row.child(mainBtn).child(actions));
+      });
+      box.child(rows);
+      box.child(div().w_full().px(1).text_size(9).text_color(t.dim).child("Klik pilih · ✎ nama · × tutup · Alt+1..9"));
+    }
+
+    return box;
+  }
+
   buildUtamaView(t, sp, maps, coordTerm, workers) {
     const view = v_flex().w_full().flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scrollUtama).gap(8);
-
-    view.child(h_flex().w_full().items_center().gap(6).px(2)
-      .child(div().text_size(11).text_color(t.dim).child("Space:"))
-      .child(div().flex_1().truncate().text_size(11.5).text_color(t.muted).child(sp.name))
-      .child(div().text_size(10.5).text_color(t.dim).child(baseName(sp.folder))));
 
     const seenSpaces = new Set();
     const allCoords = [];
@@ -1059,6 +1203,13 @@ export default class HarnessPanel extends View {
           c.stop_propagation();
           return;
         }
+        if (e.key === "escape" && this.spaceAddOpen) {
+          this.spaceAddOpen = false;
+          try { this.spaceNameInput.blur(); } catch {}
+          c.stop_propagation();
+          c.notify();
+          return;
+        }
         if (e.key === "escape" && this.addOpen) {
           this.addOpen = false;
           this.input.blur();
@@ -1068,6 +1219,7 @@ export default class HarnessPanel extends View {
       })
       .child(header)
       .child(menuBar)
+      .child(this.buildSpaceBar(t, sp))
       .child(view)
       .when(Boolean(footer), el => el.child(footer))
       .child(keysHint);
