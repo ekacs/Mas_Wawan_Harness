@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "bindings": [
+    {
+      "id": "contoh-koordinator",
+      "enabled": false,
+      "source": {
+        "terminal": "GANTI_ADDR_TERMINAL"
+      },
+      "target": {
+        "tab_id": "GANTI_TAB_ID_TUI"
+      }
+    }
+  ]
+}

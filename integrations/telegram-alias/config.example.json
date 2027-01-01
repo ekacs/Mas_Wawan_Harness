@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "worker_style": "name_or_slot",
+  "coordinator_fallback": "coordinator",
+  "max_label_length": 32,
+  "max_topic_length": 128,
+  "apply_mode": "tab",
+  "clear_agent_name": true,
+  "sync_pane_label": false,
+  "workspace_label_mode": "managed_only",
+  "default_workspace_label": "auto",
+  "herdr_session": null,
+  "plugin_resync_after_change": false,
+  "forbid_tab_ids": []
+}

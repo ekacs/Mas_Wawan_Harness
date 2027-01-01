@@ -334,3 +334,200 @@ The window is a horizontal row on the built-in `graphite` theme with accent `#7a
 
 8. With the coordinator idle, click **Rename** on its sidebar card, type `bos_uji`, and press Enter (or run `harness rename <coordAddr> bos_uji`): `labels["harness.alias"]` becomes `bos_uji` and the pane header, sidebar, and `harness contacts` show `bos_uji`. Running `harness rename <coordAddr> nama_lain` while the coordinator is `working` (without `--force`) is rejected without changing the alias. After an idle period, auto-bind / automatic alias checks do not overwrite `bos_uji` back to `mas_wawan` (and do not hand `bos_uji` to another coordinator). Renaming a worker to `analisis` sets `harness.name=analisis` and pane title `analisis · W<slot>`, which survives a later `harness send`. `harness rename <addr> --reset` restores the default.
 9. With `harness-riwayat-export` started and a legacy or empty target file, run `harness riwayat-export once` twice: both runs keep all session IDs from the first run (key set after is a superset of before, never smaller, zero duplicates), and a manual note appended outside all `HARNESS:` markers survives subsequent automatic daemon writes.
+10. **(Optional Telegram Path A check — token entry is done by a human only.)** With the user's consent, `integrations/telegram-private/install.sh` installs `bridge.py`, the `%h` systemd unit, and the `herdr-tg-private` symlink without touching an existing `config.json`. After a human runs `herdr-tg-private setup` in their own interactive terminal (never with a token typed or piped by an AI agent) and presses Start in a private chat with the bot, `herdr-tg-private status` exits 0 and reports `permission 0600` for `config.json`, `systemctl is-enabled: enabled`, and `systemctl is-active: active`, and `~/.config/herdr-tg-private` has mode `700` while `config.json` and `state.json` have mode `600`. An agent may verify `install.sh` beforehand using a temporary fake `HOME` and a stubbed `systemctl`, never the user's real `$HOME` service.
+11. **(Optional Obsidian vault export check — only after the user confirms the exact target path outside the working directory.)** Read-only pre-check resolves `target_file` from `~/.config/herdr-app/harness/export-target.txt` (one absolute path line, or `~/Riwayat_Kerja_Mas_Wawan.md` when missing/empty) and the user confirms that path is the intended vault file. Only then, `harness riwayat-export once` writes it without deleting retained rows (`history_entries` is at least 1 when local OpenCode/Antigravity databases contain sessions), all 7 `HARNESS` marker pairs (`INTRO`, `STATUS`, `LIVE`, `HISTORY`, `LEGEND`, `USAGE`, `FOOTER`) appear exactly once, and a manual note placed outside the markers survives both `harness riwayat-export once` and subsequent scheduled writes. Agents can verify the same upsert/marker invariants on a `/tmp` target without touching the user's vault or daemon.
+
+## Optional integrations: Telegram and Obsidian vault setup
+
+This section is additive. It does not replace or relax checks 1–9 above, and none of its daemons start automatically from the layout.
+
+### Rules for an installing AI agent (read before running anything here)
+
+- **A human enters bot tokens; an agent never does.** Never ask a user to paste a Telegram bot token into chat, never write a token into `~/.config/herdr-tg-private/config.json` yourself, never pipe a token into `herdr-tg-private setup` or `run`, and never invent a fake production token. Never `cat`, read, or copy `~/.config/herdr-tg-private/config.json` (not even to "inspect" it); `herdr-tg-private status` and `stat` already report permissions without revealing the token.
+- **Do not disturb daemons or services the user already has running.** Do not run `herdr-tg-private stop`, `restart`, or `setup` on a configured production bot, and do not run `harness riwayat-export start`, `stop`, or `once` against the user's real vault file, unless the user has explicitly asked for that action right now.
+- **Writes outside the working directory need consent.** `install.sh` writes to `$HOME/.local/share/...`, `$HOME/.local/bin/...`, and `$HOME/.config/systemd/user/...`. Obsidian setup writes `export-target.txt` under `~/.config/herdr-app/harness/` and writes the note inside the user's vault. Ask the user first and state the exact paths you will write.
+- **One bot token, one poller.** Never run `herdr-tg-private` and the official `permgps.telegram-agents` daemon (or any second poller) on the same bot token. Use separate bots for Path A and Path B.
+- For full background and diagrams, read [`docs/TELEGRAM-INTEGRATION.md`](./docs/TELEGRAM-INTEGRATION.md), [`docs/PANDUAN-TELEGRAM.md`](./docs/PANDUAN-TELEGRAM.md), [`docs/OBSIDIAN-RIWAYAT.md`](./docs/OBSIDIAN-RIWAYAT.md), and [`docs/PANDUAN-RIWAYAT-OBSIDIAN.md`](./docs/PANDUAN-RIWAYAT-OBSIDIAN.md).
+
+### A. Reproducible, no-side-effect checks on the cloned repo
+
+Run these from the cloned repository root. They touch only temporary directories and do not modify real user configs, services, or vault files:
+
+```bash
+set -euo pipefail
+
+# 1. Syntax checks (no bytecode written into the repo)
+bash -n integrations/telegram-private/install.sh
+PYTHONDONTWRITEBYTECODE=1 python3 - <<'PY'
+import ast
+from pathlib import Path
+for p in sorted(Path("integrations").rglob("*.py")):
+    ast.parse(p.read_text(encoding="utf-8"), filename=str(p))
+print("Python AST parse OK for all files under integrations/")
+PY
+
+# 2. Unit + isolated E2E tests against the repo copies of bridge.py and tg_alias_sync.py
+(cd integrations/telegram-private && PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests)
+(cd integrations/telegram-alias && PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests)
+```
+
+`install.sh` can also be tested end-to-end against a fake `HOME` and a stub `systemctl` (this proves idempotence and that `config.json` is not overwritten):
+
+```bash
+set -euo pipefail
+FAKE="$(mktemp -d /tmp/harness-tg-install-test-XXXXXX)"
+trap 'rm -rf "$FAKE"' EXIT
+mkdir -p "$FAKE/home/.config/herdr-tg-private" "$FAKE/bin"
+
+cat > "$FAKE/bin/systemctl" <<'SH'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$FAKE_SYSTEMCTL_LOG"
+if [[ "$*" == *"is-active"* ]]; then printf 'inactive\n'; fi
+exit 0
+SH
+chmod +x "$FAKE/bin/systemctl"
+
+printf '{"sentinel": true}\n' > "$FAKE/home/.config/herdr-tg-private/config.json"
+BEFORE_SUM="$(sha256sum "$FAKE/home/.config/herdr-tg-private/config.json")"
+
+# Note: export FAKE_SYSTEMCTL_LOG before running install.sh
+export FAKE_SYSTEMCTL_LOG="$FAKE/systemctl.log"
+for run in 1 2; do
+  HOME="$FAKE/home" PATH="$FAKE/bin:$PATH" bash integrations/telegram-private/install.sh
+done
+
+[[ "$BEFORE_SUM" == "$(sha256sum "$FAKE/home/.config/herdr-tg-private/config.json")" ]]
+[[ -x "$FAKE/home/.local/share/herdr-tg-private/bridge.py" ]]
+[[ "$(readlink -f "$FAKE/home/.local/bin/herdr-tg-private")" == "$FAKE/home/.local/share/herdr-tg-private/bridge.py" ]]
+grep -q '%h/.local/share/herdr-tg-private/bridge.py' "$FAKE/home/.config/systemd/user/herdr-tg-private.service"
+! grep -q ' stop ' "$FAKE/systemctl.log"
+! grep -q ' restart ' "$FAKE/systemctl.log"
+echo "install.sh fake-HOME check OK: config.json untouched, unit and symlink correct, no stop/restart issued"
+```
+
+### B. Optional Telegram Path A installation and human token setup
+
+1. Tell the user what `install.sh` writes, get consent, then run it from `integrations/telegram-private`:
+
+   ```bash
+   cd integrations/telegram-private
+   ./install.sh
+   ```
+
+2. **Hand over to the human user in a visible interactive terminal.** Instruct them verbatim (do not run `setup` yourself on their behalf):
+   - Open a normal terminal on the computer and run `herdr-tg-private setup` (if `herdr-tg-private` is not on `PATH` yet, use `$HOME/.local/bin/herdr-tg-private setup`).
+   - Paste the bot token from `@BotFather` at the hidden prompt `Bot token dari @BotFather (huruf tidak terlihat): ` and press Enter. Input is hidden via `getpass` and never echoed.
+   - Check the printed `@username` and numeric bot ID and press Enter at `Lanjut pairing bot ini? [Y/n] (Enter = ya): ` to confirm (or type `n` if it is the wrong bot).
+   - Open the printed `https://t.me/<bot_username>` link in Telegram (phone or desktop) and press **Start** in the private chat within 10 minutes.
+   - Confirm that exactly one welcome message with agent alias buttons arrives in Telegram, and that the terminal prints `Service herdr-tg-private berjalan di background. Selesai!`.
+
+3. **Post-setup read-only verification an agent may run** (never print `config.json`):
+
+   ```bash
+   herdr-tg-private status
+   stat -c '%a %n' "$HOME/.config/herdr-tg-private" \
+     "$HOME/.config/herdr-tg-private/config.json" \
+     "$HOME/.local/state/herdr-tg-private/state.json"
+   systemctl --user is-enabled herdr-tg-private.service
+   systemctl --user is-active herdr-tg-private.service
+   journalctl --user -u herdr-tg-private.service -n 20 --no-pager
+   ```
+
+   Expected results:
+   - `herdr-tg-private status` exits `0` and prints `config.json: ADA (... permission 0600)`, `token: <tersimpan>` (literal placeholder, never the token), `systemctl is-enabled: enabled`, `systemctl is-active:  active`, and `state.json: ada (permission 0600, tanpa token)`.
+   - `stat` modes are `700` for the `~/.config/herdr-tg-private` directory and `600` for `config.json` and `state.json`.
+   - The unit file in `~/.config/systemd/user/herdr-tg-private.service` uses `%h/.local/share/herdr-tg-private/bridge.py` for `ExecStart` (portable home) and keeps `ConditionPathExists=%h/.config/herdr-tg-private/config.json`.
+   - If `status` shows `ActiveState` failing with exit status `78` and logs show HTTP 401/404, the token was revoked or is invalid: ask the human to rotate via `@BotFather` `/revoke` (or `/token`) and re-run `herdr-tg-private setup` themselves. Systemd deliberately does not restart-loop exit status 78 (`RestartPreventExitStatus=78`).
+
+For **Path B** (`permgps.telegram-agents` on Herdr TUI plus optional `harness-tg-alias`), follow [`docs/PANDUAN-TELEGRAM.md`](./docs/PANDUAN-TELEGRAM.md). Agents must not run `harness-tg-alias bind`, `--once`, `start`, or `--rollback` against a user's live TUI tabs without an explicit instruction naming the source terminal and target `tab_id`/`pane_id`.
+
+### C. Optional Obsidian cumulative export verification
+
+Pre-check the resolved target path **read-only** before writing anything:
+
+```bash
+python3 - <<'PY'
+from pathlib import Path
+cfg = Path.home() / ".config/herdr-app/harness/export-target.txt"
+raw = cfg.read_text(encoding="utf-8").strip() if cfg.exists() else ""
+target = Path(raw).expanduser() if raw else Path.home() / "Riwayat_Kerja_Mas_Wawan.md"
+print("export-target.txt exists:", cfg.exists())
+print("resolved target path:", target)
+print("parent directory exists:", target.parent.is_dir(), target.parent)
+PY
+```
+
+Now branch on what the user wants.
+
+**Path C1: safe sandbox verification without touching the user's vault or live daemon (recommended default for agents).** Run the self-cleaning block below. It writes only a temporary file under `/tmp`, exercises two consecutive writes (initial canonical build and cumulative upsert), checks all 7 marker pairs, checks `history_entries` and key uniqueness/superset, and verifies that a manual note outside all markers survives unchanged:
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 python3 -B - <<'PY'
+import json, os, re, subprocess, sys
+from pathlib import Path
+
+herdr_home = Path(os.environ.get("HERDR_APP_HOME", str(Path.home() / ".config/herdr-app")))
+script = herdr_home / "mods/harness-panel/scripts/riwayat_exporter.py"
+if not script.is_file():
+    script = Path.cwd() / "mods/harness-panel/scripts/riwayat_exporter.py"
+assert script.is_file(), f"riwayat_exporter.py not found at {script}"
+
+target = Path(f"/tmp/riwayat-recipe-test-{os.getpid()}.md")
+names = ["INTRO", "STATUS", "LIVE", "HISTORY", "LEGEND", "USAGE", "FOOTER"]
+
+def run_once():
+    res = subprocess.run(
+        [sys.executable, "-B", str(script), "--once", "--target", str(target)],
+        capture_output=True, text=True, check=True,
+        env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"),
+    )
+    return json.loads(res.stdout.strip())
+
+def key_set(text):
+    keys = re.findall(r"<!--rk (\S+) \d+-->", text)
+    assert len(keys) == len(set(keys)), f"duplicate <!--rk keys found: {len(keys) - len(set(keys))}"
+    return set(keys)
+
+try:
+    d1 = run_once()
+    assert d1["ok"] is True, d1
+    has_oc = (Path.home() / ".local/share/opencode/opencode.db").is_file()
+    has_agy = (Path.home() / ".gemini/antigravity-cli/conversations").is_dir()
+    if has_oc or has_agy:
+        assert d1["history_entries"] >= 1, f"expected >=1 history entries from local DBs, got {d1}"
+    text1 = target.read_text(encoding="utf-8")
+    for name in names:
+        assert text1.count(f"<!-- HARNESS:{name}:BEGIN -->") == 1, f"missing/dup BEGIN {name}"
+        assert text1.count(f"<!-- HARNESS:{name}:END -->") == 1, f"missing/dup END {name}"
+    keys1 = key_set(text1)
+
+    sentinel = "\n\n## Catatan Manual Uji Resep\n\nTetap utuh setelah export kedua.\n"
+    target.write_text(text1 + sentinel, encoding="utf-8")
+
+    d2 = run_once()
+    assert d2["ok"] is True, d2
+    assert d2["history_entries"] >= d1["history_entries"], (d1, d2)
+    text2 = target.read_text(encoding="utf-8")
+    assert sentinel.strip() in text2, "manual note outside HARNESS markers was not preserved"
+    keys2 = key_set(text2)
+    assert keys1.issubset(keys2), f"keys lost on second write: {sorted(keys1 - keys2)[:5]}"
+    print(json.dumps({
+        "sandbox_check": "OK",
+        "target": str(target),
+        "history_entries_first": d1["history_entries"],
+        "history_entries_second": d2["history_entries"],
+        "tracked_keys": len(keys2),
+        "marker_pairs_verified": len(names),
+    }))
+finally:
+    target.unlink(missing_ok=True)
+PY
+```
+
+**Path C2: writing into the user's actual Obsidian vault — only after explicit user confirmation.** Confirm with the user the exact vault folder and target filename (outside the repository/working directory). Then:
+
+1. Check whether the daemon is already running (`harness riwayat-export status` is read-only). If it is running and belongs to the user's existing setup, tell the user before restarting it.
+2. After confirmation, write the single absolute path line to `~/.config/herdr-app/harness/export-target.txt` (as shown in [`README.md`](./README.md) under Optional: Obsidian history export), then `cat` it back to verify there is exactly one line and no typo.
+3. Run `harness riwayat-export once` once. Check that `ok` is `true`, `file` matches the confirmed path, and `history_entries >= 1` (assuming the user has at least one OpenCode or Antigravity session in local databases).
+4. Verify the 7 marker pairs exist once each in that file, ask the user to add a manual note outside the markers in Obsidian (or append one only with permission), and run `harness riwayat-export start` followed by `harness riwayat-export status` to confirm `"running": true` on subsequent quarter-hour writes.
+5. Never delete the user's previous export file on your own initiative when moving targets; leave it in place and let the user remove it.

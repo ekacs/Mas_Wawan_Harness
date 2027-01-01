@@ -1,0 +1,17 @@
+[Unit]
+Description=herdr-tg-private — jembatan Telegram pribadi ke alias agen herdr-app
+After=default.target
+ConditionPathExists=%h/.config/herdr-tg-private/config.json
+
+[Service]
+Type=simple
+WorkingDirectory=%h/.local/share/herdr-tg-private
+ExecStart=/usr/bin/python3 %h/.local/share/herdr-tg-private/bridge.py run
+Environment=PYTHONUNBUFFERED=1
+Restart=on-failure
+RestartSec=3
+RestartPreventExitStatus=78
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target
