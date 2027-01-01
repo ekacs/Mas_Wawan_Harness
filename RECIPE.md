@@ -1,5 +1,7 @@
 # Mas_Wawan_Harness
 
+**Language / Bahasa:** **English** (canonical agent recipe) · [Panduan verifikasi Bahasa Indonesia](./docs/PANDUAN-RECIPE-VERIFIKASI.md)
+
 Mas_Wawan_Harness turns Herdr into a multi-workspace coordinator-and-worker AI harness: every workspace (space) gets at most one Coordinator (the first agent CLI opened in it), plus a separate `Workers` tab where up to 13 independent worker agents run side by side in their own panes in an automatically balanced grid, orchestrated from a single menubar sidebar (`Utama`, `Riwayat`, `Penggunaan`).
 
 ![Mas_Wawan_Harness](preview.png)
@@ -459,7 +461,7 @@ PY
 
 Now branch on what the user wants.
 
-**Path C1: safe sandbox verification without touching the user's vault or live daemon (recommended default for agents).** Run the self-cleaning block below. It writes only a temporary file under `/tmp`, exercises two consecutive writes (initial canonical build and cumulative upsert), checks all 7 marker pairs, checks `history_entries` and key uniqueness/superset, and verifies that a manual note outside all markers survives unchanged:
+**Path C1: safe sandbox verification without touching the user's vault or live daemon (recommended default for agents).** Run the self-cleaning block below. It writes only a temporary file under `/tmp`, exercises two consecutive writes (initial canonical build and cumulative upsert), checks all 7 marker pairs, checks `history_entries` and key uniqueness/superset, and verifies that a manual note outside all markers survives unchanged: Note: `riwayat_exporter.py --once` also refreshes the exporter heartbeat file (`~/.config/herdr-app/harness/.riwayat-export-heartbeat`), which a live daemon rewrites on every cycle anyway; the sandbox run does not change `export-target.txt`, vault notes, or daemon state.
 
 ```bash
 PYTHONDONTWRITEBYTECODE=1 python3 -B - <<'PY'

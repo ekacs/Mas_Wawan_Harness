@@ -1,5 +1,7 @@
 # Cara Pakai Herdr TUI (Tema, Skill & Plugin AI Harness)
 
+**Language / Bahasa:** [English](README.md) · **Bahasa Indonesia**
+
 ## 1. Membuka / me-refresh Herdr TUI
 - Buka terminal lalu jalankan `herdr` atau `herdr session attach default` (attach ke sesi `default` di `~/.config/herdr/herdr.sock`; cek nama sesi dengan `herdr session list`).
 - Tema sudah dipasang di `~/.config/herdr/config.toml` dan diterapkan tanpa mematikan server via `herdr server reload-config` (hasil: `status: "applied"`, `diagnostics: []`) setelah `herdr config check` lolos (`config: ok`).
@@ -9,7 +11,7 @@
 ## 2. Tema & keybinding
 - Dasar `tokyo-night` (`auto_switch = false`) + 19 token `[theme.custom]` meniru chrome graphite `Mas_Wawan_Harness` (`herdr-app`) dengan aksen `#7aa2f7`.
 - Warna chrome: tab bar/panel `#141414`, sidebar `#101114`, baris aktif `#202020`, tab tak aktif `#17191d`, separator `#2c2e31`, teks `#eeeeef`/`#a9adb3`/`#b8bcc2`, tab aktif berlatar aksen `#7aa2f7` dengan teks `#141414`.
-- Warna status agen (`status_indicators = "symbols"`): `working` `◐` `#eab308`, `blocked` `×` `#f97316`, `done` `✓` `#22c55e`, `idle` `○` `#94a3b8`, `unknown` `·` `#8b8f95` — cocok dengan `STATUS_META` AI Harness.
+- Warna status agen (`status_indicators = "symbols"`): `working` `◐` `#eab308`, `blocked` `×` `#f97316`, `done` `✓` `#22c55e`, `idle` `○` `#94a3b8`, `unknown` `·` `#8b8f95` cocok dengan `STATUS_META` AI Harness.
 - `agent_panel_sort = "spaces"` mengelompokkan sidebar per ruang (space), dengan baris judul tiap space berisi ikon status dan nama space warna aksen `#7aa2f7` lalu teks status dan branch (`[ui.sidebar.spaces]`). Sebelumnya mode `"priority"` mengubah sidebar menjadi antrean agen datar tanpa judul space, sehingga space sulit terlihat. Baris agen tetap 2 baris; lebar sidebar 30 dengan batas maksimum 40.
 - Tab bar selalu tampil di atas (`tab_bar_position = "top"`), judul window `{workspace} — AI Harness`, border pane dengan label agen (`show_agent_labels_on_pane_borders = true`).
 - Keybinding agen: `prefix` (`Ctrl+B`, lepas) lalu `a` = `next_agent`; `prefix` lalu `Shift+A` = `previous_agent`.
@@ -54,13 +56,20 @@ Setelah mengubah `config.toml`, jalankan `herdr config check` lalu `herdr server
 - Plugin `tokeneconomizer` (SUDAH AKTIF sebelumnya: symlink `~/.config/opencode/plugins/tokeneconomizer.ts` → target ada) dan semua entri `plugins`/`providers` di `opencode.json` tidak diubah.
 
 ## 4. Batas fitur (penjelasan jujur)
-- Mod gpui desktop `harness-panel` (sidebar kustom berbasis gpui, tombol klik aksi, badge panel kustom), `harness-tabs`, dan `harness-pane` adalah kode UI desktop — tidak dapat dipindahkan 1:1 lewat TOML ke terminal TUI.
+- Mod gpui desktop `harness-panel` (sidebar kustom berbasis gpui, tombol klik aksi, badge panel kustom), `harness-tabs`, dan `harness-pane` adalah kode UI desktop dan tidak dapat dipindahkan 1:1 lewat TOML ke terminal TUI.
 - Yang tercapai di TUI: palet warna chrome graphite + aksen `#7aa2f7`, warna & simbol status `STATUS_META`, sidebar terkelompok per space, kartu agen 2 baris, label agen di border pane, dan tab bar bergaya aksen — sudah dibuktikan render PTY terisolasi (`#7aa2f7` terdeteksi sebagai bg tab aktif & fg aksen).
 - Herdr TUI server (`~/.config/herdr/herdr.sock`, sesi `default`) adalah instance server BERBEDA dari `herdr-core` yang dipakai `herdr-app` desktop.
   Akibatnya, panel Koordinator/Worker yang sedang live di `herdr-app` (`t3x`, `t3z`, `t40`) TIDAK muncul sebagai pane di Herdr TUI kecuali agen tersebut dijalankan di dalam pane server TUI.
-- Batas kecil v0.9.5: `palette.green` (dipakai untuk status `idle` TUI) juga dipakai beberapa indikator positif minor (mis. git ahead/toast sukses), sehingga memakai `#94a3b8` membuat indikator positif minor itu abu-abu — bukan hijau.
+- Batas kecil v0.9.5: `palette.green` (dipakai untuk status `idle` TUI) juga dipakai beberapa indikator positif minor (mis. git ahead/toast sukses), sehingga memakai `#94a3b8` membuat indikator positif minor itu abu-abu, bukan hijau.
 
-## 4. Sinkronisasi ke catatan Obsidian Riwayat Kerja
-- Catatan `0-RIWAYAT_AI_HARNESS/Riwayat_Kerja_Mas_Wawan.md` kini punya blok `## Status Live Herdr TUI` (diperbarui tiap 60 detik via timer `herdr-tui-riwayat.timer`; matikan dengan `systemctl --user disable --now herdr-tui-riwayat.timer`), dan tabel riwayat sesi/token OpenCode di dalamnya otomatis menghitung sesi `opencode` dari pane Herdr TUI.
+## 5. Sinkronisasi ke catatan Obsidian Riwayat Kerja
 
-Bukti render & verifikasi: `/tmp/opencode/herdr-tui-theme/render/` (`plain-with-agents.txt`, `plain.txt`, `color-summary-with-agents.json`, `fg-samples.json`, `preview.html`, `final-verification.json`).
+Selain tema TOML, status live pane Herdr TUI bisa ikut tampil di catatan Obsidian Riwayat Kerja tanpa mengganggu exporter utama AI Harness yang berjalan tiap 15 menit.
+
+Di komputer penulis, ini dijalankan oleh skrip lokal kecil (`tui_riwayat_status.py`) yang dipanggil timer systemd user (`herdr-tui-riwayat.timer`) setiap 60 detik. Skrip ini membaca status pane dari server Herdr TUI lewat CLI read-only, lalu hanya menulis ulang blok khususnya sendiri di antara `<!-- HERDR_TUI:STATUS:BEGIN -->` dan `<!-- HERDR_TUI:STATUS:END -->` (di bawah judul `## Status Live Herdr TUI`). Skrip ini tidak pernah menyentuh blok `HARNESS:*` milik `riwayat_exporter.py`, sehingga kedua penulis dapat berbagi satu file catatan dengan aman.
+
+Sesi `opencode` yang dijalankan di dalam pane Herdr TUI juga otomatis ikut terhitung di tabel riwayat dan token 15 menit, karena proses `opencode` tersebut menulis ke database SQLite OpenCode yang sama (`session_v2`). Blok 60 detik di atas menambahkan tampilan live pane TUI saat ini secara terpisah.
+
+> **Catatan ketersediaan:** `tui_riwayat_status.py` beserta unit systemd-nya adalah tambahan lokal di komputer penulis. Skrip dan unit ini tidak disertakan di folder `herdr-tui/` dan tidak ikut terpasang saat Anda menyalin `config.toml`. Hanya aktifkan timer di komputer tempat Anda sudah memasang dan mengarahkan skrip itu ke path catatan Anda sendiri.
+
+Bila helper ini sudah terpasang, opsi CLI yang didukung adalah `--socket <path>` (environment `HERDR_TUI_SOCKET`), `--target <file.md>` (environment `HERDR_TUI_RIWAYAT_TARGET`), dan `--dry-run` (mencetak blok Markdown tanpa menulis file). Pada komputer yang sudah memasang timer ini, hentikan pembaruan otomatis dengan `systemctl --user disable --now herdr-tui-riwayat.timer` (isi catatan yang sudah tertulis tetap ada). Aturan penulisan ekspor utama ada di [`../docs/PANDUAN-RIWAYAT-OBSIDIAN.md`](../docs/PANDUAN-RIWAYAT-OBSIDIAN.md).

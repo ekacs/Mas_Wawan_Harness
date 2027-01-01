@@ -1,5 +1,7 @@
 # Panduan Integrasi Telegram untuk AI Harness
 
+**Language / Bahasa:** [English](TELEGRAM-INTEGRATION.md) · **Bahasa Indonesia**
+
 Panduan ini dipakai dari HP maupun desktop. Pilih salah satu jalur di bawah sesuai keadaan Anda, jangan menjalankan keduanya pada satu token bot.
 
 - **Tidak punya grup Telegram (atau tidak mau repot bikin grup)?** Pakai **Jalur A: `herdr-tg-private`**, bridge chat pribadi 1-on-1 tanpa grup. Ini jalur yang dipakai sehari-hari pada setup penulis, dan tombolnya langsung memakai nama alias koordinator serta nama worker di AI Harness (`herdr-app`).
@@ -17,6 +19,17 @@ Ini sering bikin bingung di awal, jadi perlu diluruskan sekali di sini:
 Aturan paling penting: **satu token bot hanya boleh di-poll oleh satu program dalam satu waktu.** Kalau `herdr-tg-private` dan daemon plugin resmi memakai token yang sama dan dinyalakan bersamaan, Telegram akan membalas HTTP 409 (Conflict), pesan saling berebut, dan sebagian pesan hilang. Mau pakai dua jalur sekaligus? Buat dua bot berbeda lewat `@BotFather`.
 
 ---
+
+## Memilih Jalur A atau Jalur B
+
+| Pertimbangan | Jalur A (`herdr-tg-private`) | Jalur B (`permgps.telegram-agents` + `harness-tg-alias`) |
+| --- | --- | --- |
+| Bentuk chat Telegram | Chat pribadi 1-on-1 dengan bot | Grup Telegram dengan mode Topics (forum) aktif |
+| Server yang dikendalikan | Desktop `herdr-app` lewat `hc` | Herdr TUI (`herdr`, socket `~/.config/herdr/herdr.sock`) |
+| Agen yang dikendalikan | Koordinator dan worker AI Harness yang sedang live di `herdr-app` | Agen yang berjalan di dalam tab/pane Herdr TUI |
+| Cara memilih agen | Klik tombol alias di keyboard inline atau ketik `/use <alias>` | Masuk ke topik forum yang sesuai dengan agen tersebut |
+| Kelebihan utama | Paling cepat dipasang, tidak perlu grup, mengikuti rename `herdr-app` secara langsung | Memakai plugin resmi Herdr dan memisahkan tiap agen ke topik sendiri |
+| Yang perlu disiapkan | Bot dari `@BotFather` dan token lewat `setup` | Bot admin grup, plugin resmi di TUI, dan helper `harness-tg-alias` bila ingin judul topik mengikuti nama `herdr-app` |
 
 ## Jalur A: Bridge chat pribadi `herdr-tg-private` (tanpa grup)
 

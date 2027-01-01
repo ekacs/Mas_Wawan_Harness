@@ -1,5 +1,7 @@
 # Telegram Integration
 
+**Language / Bahasa:** **English** · [Bahasa Indonesia](PANDUAN-TELEGRAM.md)
+
 This repository supports two ways to reach your agents from Telegram. They talk to different Herdr servers, require different Telegram chat types, and cannot poll the same bot token at the same time.
 
 - **Path A: `herdr-tg-private`** (in [`../integrations/telegram-private/`](../integrations/telegram-private/)). A standalone Python bridge for a 1-to-1 private DM with your bot. No group, no forum topics. Inline buttons carry your live AI Harness coordinator and worker names, and taps or replies go straight to `herdr-app` agents through `hc`. This is the path the author runs day to day.

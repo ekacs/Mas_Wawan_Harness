@@ -1,5 +1,7 @@
 # Mas_Wawan_Harness
 
+**Language / Bahasa:** **English** · [Bahasa Indonesia](README.id.md)
+
 A multi-agent **Coordinator + Workers** harness layout for [Herdr](https://herdr.dev).
 
 ![Mas_Wawan_Harness](preview.png)
@@ -22,8 +24,8 @@ A multi-agent **Coordinator + Workers** harness layout for [Herdr](https://herdr
 - **Optional cumulative Obsidian export (non-deleting):** `harness riwayat-export start` writes `Riwayat_Kerja_Mas_Wawan.md` every **15 minutes** to a target path of your choice (default `~/Riwayat_Kerja_Mas_Wawan.md`, or set the path in `~/.config/herdr-app/harness/export-target.txt`). Export uses **cumulative upsert by stable session ID** (`<!--rk KEY START_MS-->` markers): past work history is **never wiped or overwritten from scratch**, sessions stay retained even if no longer scanned from the live DB, and entries are sorted chronologically from the earliest session. Automatic writes only touch content inside `<!-- HARNESS:... -->` marker pairs — **your manual notes outside those markers are preserved byte-for-byte**. Full guides: [docs/OBSIDIAN-RIWAYAT.md](./docs/OBSIDIAN-RIWAYAT.md) (English) and [docs/PANDUAN-RIWAYAT-OBSIDIAN.md](./docs/PANDUAN-RIWAYAT-OBSIDIAN.md) (Bahasa Indonesia).
 
 - **Optional Telegram integration (two paths):**
-  - Path A ([`herdr-tg-private`](./integrations/telegram-private/)) is a private-DM bridge with inline alias buttons for live `herdr-app` coordinators and workers. It needs no group or forum topics. You pass the bot token at a hidden `getpass` prompt and tap Start in Telegram.
-  - Path B uses the official Herdr TUI plugin `permgps.telegram-agents` to run one forum topic per TUI agent inside a Telegram group with Topics enabled. An optional helper, [`harness-tg-alias`](./integrations/telegram-alias/), maps AI Harness names onto TUI tab labels so topic titles follow your renames.
+  - Path A ([`herdr-tg-private`](./integrations/telegram-private/README.en.md)) is a private-DM bridge with inline alias buttons for live `herdr-app` coordinators and workers. It needs no group or forum topics. You pass the bot token at a hidden `getpass` prompt and tap Start in Telegram.
+  - Path B uses the official Herdr TUI plugin `permgps.telegram-agents` to run one forum topic per TUI agent inside a Telegram group with Topics enabled. An optional helper, [`harness-tg-alias`](./integrations/telegram-alias/README.en.md), maps AI Harness names onto TUI tab labels so topic titles follow your renames.
   - Docs: [docs/TELEGRAM-INTEGRATION.md](./docs/TELEGRAM-INTEGRATION.md) (English, technical + Mermaid flows) and [docs/PANDUAN-TELEGRAM.md](./docs/PANDUAN-TELEGRAM.md) (Bahasa Indonesia, step by step).
 
 - **Herdr TUI theme (`herdr-tui/`):** matching theme config for the standalone `herdr` terminal TUI (`herdr-tui/config.toml` + [`herdr-tui/README.md`](./herdr-tui/README.md)), mapping the graphite chrome, `#7aa2f7` accent, and `STATUS_META` status colors via `[theme.custom]` and `[ui]`. It also keeps workspace headers visible in the sidebar (`agent_panel_sort = "spaces"` and `[ui.sidebar.spaces]`) and binds easy workspace switching, creation, renaming, and closing keys. Optional `herdr integration install opencode` and `herdr` skill setup are covered in the guide.
@@ -37,6 +39,22 @@ Renaming a coordinator or worker while idle updates `harness.alias` or `harness.
 The Obsidian exporter works alongside those pieces on a separate schedule. Every 15 minutes it reads local OpenCode and Antigravity session databases read-only, merges new and updated sessions into one chronological table by session key, and leaves your own notes outside `HARNESS:` markers untouched. Telegram gives you a way to send tasks and read replies from your phone while that history builds up in your vault.
 
 Neither Telegram path nor the Obsidian daemon starts from the layout itself. Each is opt-in, and each has its own setup step below.
+
+## Languages / Pilihan bahasa
+
+This repository provides documentation in **English** and **Bahasa Indonesia**. Every document has a language switcher line directly under its main heading so you can jump between the two versions on GitHub. UI labels inside the app stay in Indonesian (`Utama`, `Riwayat`, `Penggunaan`, `Sedang bekerja`), so screenshots and button names match both versions.
+
+| Topic | English | Bahasa Indonesia |
+| --- | --- | --- |
+| Overview and install | [README.md](./README.md) (this page) | [README.id.md](./README.id.md) |
+| Agent build and verification recipe | [RECIPE.md](./RECIPE.md) (canonical agent recipe) | [docs/PANDUAN-RECIPE-VERIFIKASI.md](./docs/PANDUAN-RECIPE-VERIFIKASI.md) |
+| Telegram integration | [docs/TELEGRAM-INTEGRATION.md](./docs/TELEGRAM-INTEGRATION.md) | [docs/PANDUAN-TELEGRAM.md](./docs/PANDUAN-TELEGRAM.md) |
+| Obsidian history export | [docs/OBSIDIAN-RIWAYAT.md](./docs/OBSIDIAN-RIWAYAT.md) | [docs/PANDUAN-RIWAYAT-OBSIDIAN.md](./docs/PANDUAN-RIWAYAT-OBSIDIAN.md) |
+| Herdr TUI theme and space controls | [herdr-tui/README.md](./herdr-tui/README.md) | [herdr-tui/CARA-PAKAI-TUI.md](./herdr-tui/CARA-PAKAI-TUI.md) |
+| Private bridge package (`herdr-tg-private`) | [integrations/telegram-private/README.en.md](./integrations/telegram-private/README.en.md) | [integrations/telegram-private/README.md](./integrations/telegram-private/README.md) |
+| TUI label helper (`harness-tg-alias`) | [integrations/telegram-alias/README.en.md](./integrations/telegram-alias/README.en.md) | [integrations/telegram-alias/README.md](./integrations/telegram-alias/README.md) |
+
+`RECIPE.md` stays in English as the canonical machine-readable file given to coding agents, with every command and string literal matching the code. Its Bahasa Indonesia companion explains the same safety rules and verification steps with the exact same shell commands.
 
 ## Install
 
@@ -71,7 +89,7 @@ herdr-app do layout.switch '{"name":"Mas_Wawan_Harness"}'
 
 ### Optional: Herdr TUI theme
 
-To also theme the standalone `herdr` terminal TUI, see [`herdr-tui/README.md`](./herdr-tui/README.md) (merge `herdr-tui/config.toml` into `~/.config/herdr/config.toml`, then run `herdr config check` and `herdr server reload-config`). The TUI config includes space headers in the sidebar and workspace shortcuts (`Alt+1`–`Alt+9`, `Ctrl+B` `w` picker, `Ctrl+B` `Shift+N` new workspace, `Ctrl+B` `Shift+D` close with confirmation); see [Spaces in TUI](./herdr-tui/README.md#spaces-in-tui) and the Indonesian guide [`herdr-tui/CARA-PAKAI-TUI.md`](./herdr-tui/CARA-PAKAI-TUI.md).
+To also theme the standalone `herdr` terminal TUI, see [`herdr-tui/README.md`](./herdr-tui/README.md) (merge `herdr-tui/config.toml` into `~/.config/herdr/config.toml`, then run `herdr config check` and `herdr server reload-config`). The TUI config includes space headers in the sidebar and workspace shortcuts (`Alt+1`–`Alt+9`, `Ctrl+B` `w` picker, `Ctrl+B` `Shift+N` new workspace, `Ctrl+B` `Shift+D` close with confirmation); see [Spaces in TUI](./herdr-tui/README.md#spaces-in-tui) and the Bahasa Indonesia guide [`herdr-tui/CARA-PAKAI-TUI.md`](./herdr-tui/CARA-PAKAI-TUI.md).
 
 ### Optional: Telegram integration
 

@@ -1,5 +1,7 @@
 # Panduan Riwayat Kerja ke Obsidian
 
+**Language / Bahasa:** [English](OBSIDIAN-RIWAYAT.md) · **Bahasa Indonesia**
+
 Fitur ini menulis catatan Markdown berisi riwayat sesi kerja Anda ke vault **Obsidian** secara otomatis tiap 15 menit. Riwayat disimpan secara berkelanjutan: entri lama tidak dihapus dan tidak ditimpa dari nol, sementara catatan pribadi Anda di luar blok bertanda tetap utuh.
 
 Penjelasan teknis lengkap (skema tabel, merge, format biaya dan token, batas fitur) ada di [`OBSIDIAN-RIWAYAT.md`](./OBSIDIAN-RIWAYAT.md) (bahasa Inggris).
@@ -190,6 +192,32 @@ rel = str(note_file.relative_to(vault_dir).with_suffix(""))
 print(f"obsidian://open?vault={quote(vault_dir.name)}&file={quote(rel)}")
 PY
 ```
+
+## Penanda blok dan tarif referensi teknis
+
+File yang dikelola exporter memakai tujuh pasangan penanda HTML (`<!-- HARNESS:NAMA:BEGIN -->` ... `<!-- HARNESS:NAMA:END -->`) sesuai urutan baku:
+
+| Nama penanda | Isi bagian |
+| --- | --- |
+| `HARNESS:INTRO` | Judul utama catatan dan callout `> [!info]` waktu update terakhir |
+| `HARNESS:STATUS` | Ringkasan jumlah agen per status (`## Ringkasan Status`) |
+| `HARNESS:LIVE` | Tabel kerja semua workspace yang sedang berjalan (`## Tabel Riwayat Kerja Semua Workspace`) |
+| `HARNESS:HISTORY` | Tabel riwayat sesi kumulatif 9 kolom (`## Riwayat Kerja Berkelanjutan — Kronologis Sesi`), dengan kunci `<!--rk KEY START_MS-->` di kolom pertama |
+| `HARNESS:LEGEND` | Legenda warna dan arti status (`## Tabel Legenda Indikator Status`) |
+| `HARNESS:USAGE` | Rekap token, biaya, dan waktu aktif per proyek dan keseluruhan (`## Penggunaan Token, Biaya, dan Waktu`) |
+| `HARNESS:FOOTER` | Penutup catatan dan penjelasan sumber data |
+
+Aturan perhitungan angka yang dipakai tabel `USAGE`:
+
+- Biaya OpenCode (`$ ... native`) diambil dari kolom `session_v2.cost` yang dilaporkan provider. Model dengan kuota langganan (seperti OpenCode Go) bisa bernilai `$0.00`.
+- Estimasi Antigravity (`≈$ ... estimasi`) memakai tarif referensi per 1 juta token: `$2.00` untuk input (`AGY_REF_IN=2.0`), `$0.10` untuk cache read (`AGY_REF_CR=0.10`), dan `$10.00` untuk output (`AGY_REF_OUT=10.0`). Angka ini adalah pembanding tarif API untuk kuota langganan, bukan tagihan kartu kredit.
+- Kolom Token Total menjumlahkan input + output + reasoning (nalar) + cache read + cache write, jadi token reasoning tidak dihitung dua kali.
+
+## Blok dari alat lain pada catatan yang sama
+
+Exporter hanya mengganti isi di dalam pasangan penanda `HARNESS:*` miliknya sendiri. Teks dan blok lain di luar pasangan itu dibiarkan utuh.
+
+Contohnya, skrip lokal status Herdr TUI dapat menulis blok sendiri `<!-- HERDR_TUI:STATUS:BEGIN -->` ... `<!-- HERDR_TUI:STATUS:END -->` (bagian `## Status Live Herdr TUI`) pada file catatan yang sama. Karena blok itu berada di luar penanda `HARNESS:*`, `riwayat_exporter.py` tidak pernah mengubah atau menghapusnya. Taruh blok tambahan atau catatan manual di atas `<!-- HARNESS:INTRO:BEGIN -->` atau di bawah `<!-- HARNESS:FOOTER:END -->`, dan jangan menyisipkan penanda dari alat lain ke dalam salah satu pasangan `HARNESS:*`.
 
 ## Batas fitur dan bacaan angka biaya
 

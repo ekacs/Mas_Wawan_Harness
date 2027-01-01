@@ -1,4 +1,6 @@
-# herdr-tg-private — Bridge Telegram chat pribadi (tanpa grup)
+# herdr-tg-private: Bridge Telegram chat pribadi (tanpa grup)
+
+**Language / Bahasa:** [English](README.en.md) · **Bahasa Indonesia**
 
 Bridge kecil berbasis Python 3 standar (`bridge.py`) untuk mengendalikan Koordinator dan Workers AI Harness yang berjalan di `herdr-app` lewat **chat pribadi 1-on-1 di Telegram**. Tidak butuh grup, tidak memakai forum topics, dan tombolnya membaca langsung label `harness.alias` (koordinator) serta `harness.name` (worker) dari `herdr-app` lewat `hc`.
 

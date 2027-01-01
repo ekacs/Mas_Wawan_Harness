@@ -1,5 +1,7 @@
 # Continuous Obsidian History Export
 
+**Language / Bahasa:** **English** · [Bahasa Indonesia](PANDUAN-RIWAYAT-OBSIDIAN.md)
+
 The AI Harness panel can write a running work-history note into an Obsidian vault. The note combines live workspace status, cumulative session history from local OpenCode and Antigravity databases, a status legend, and token/cost/duration usage tables. It updates itself every 15 minutes once you start the exporter daemon.
 
 For the step-by-step Indonesian user guide, see [`PANDUAN-RIWAYAT-OBSIDIAN.md`](./PANDUAN-RIWAYAT-OBSIDIAN.md). Installation and general safety notices are in [`../README.md`](../README.md) and [`../RECIPE.md`](../RECIPE.md).
@@ -298,6 +300,12 @@ Open the printed URI with your OS opener (for example `xdg-open "<uri>"` on Linu
    ```
 
 Your old note at the previous path is left untouched by `stop` and by the move. If you want its accumulated retained rows (rows whose sessions were already deleted from the DB) to continue in the new file, copy that old note to the new path before running `once`, so the exporter merges into it instead of starting an empty table. Just make sure it is outside markers for any custom text you want to keep.
+
+## Blocks from other tools on the same note
+
+The exporter only rewrites the inner text of its own `<!-- HARNESS:<NAME>:BEGIN -->` and `<!-- HARNESS:<NAME>:END -->` pairs (and inserts `HISTORY` before `LEGEND` if `HISTORY` is missing). Every byte outside those pairs is left untouched, including blocks managed by separate tools on the same note.
+
+For example, a local Herdr TUI live-status helper may maintain `<!-- HERDR_TUI:STATUS:BEGIN --> ... <!-- HERDR_TUI:STATUS:END -->` (a `## Status Live Herdr TUI` section) on the same Markdown file. Because that block sits outside `HARNESS:*` pairs, `riwayat_exporter.py` never modifies or deletes it. Place any custom or external block either above `<!-- HARNESS:INTRO:BEGIN -->` or below `<!-- HARNESS:FOOTER:END -->`, and never put non-`HARNESS` markers inside a `HARNESS:*` pair.
 
 ## Limits at a glance
 

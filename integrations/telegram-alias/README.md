@@ -1,4 +1,6 @@
-# harness-tg-alias — Penyelaras label AI Harness ke Herdr TUI (Jalur B)
+# harness-tg-alias: Penyelaras label AI Harness ke Herdr TUI (Jalur B)
+
+**Language / Bahasa:** [English](README.en.md) · **Bahasa Indonesia**
 
 Helper opsional untuk **Jalur B (plugin resmi `permgps.telegram-agents` di Herdr TUI)**. Plugin resmi membuat satu topik forum Telegram per agen di **Herdr TUI** (`herdr.sock`) dengan judul `<label workspace> · <label tab / agen>`. Helper ini membaca nama koordinator/worker dari label `harness.alias` / `harness.name` di **`herdr-app`** (desktop AI Harness) lewat `hc`, lalu menerapkannya ke label tab TUI sehingga judul topik Telegram ikut memakai nama tersebut.
 

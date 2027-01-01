@@ -1,5 +1,7 @@
 # AI Harness Theme for Herdr TUI (`herdr`)
 
+**Language / Bahasa:** **English** · [Bahasa Indonesia](CARA-PAKAI-TUI.md)
+
 Applies the `Mas_Wawan_Harness` visual theme (graphite chrome + Tokyo Night `#7aa2f7` accent and `STATUS_META` agent status colors) to the standalone **Herdr TUI** binary (`herdr` in your terminal, tested on `0.9.5`), which is separate from the desktop `herdr-app` window.
 
 ## What is mapped
@@ -75,6 +77,18 @@ Agents opened inside Herdr TUI panes are independent processes. To make them fir
    ```
    Note the distinction: skill `herdr` controls the **Herdr TUI** multiplexer (requires `HERDR_ENV=1`, which is set inside Herdr TUI panes), whereas skill `herdr-app` controls the **desktop `herdr-app`** window.
 3. **AI Harness skills/plugins for workers opened in TUI:** OpenCode also discovers skills in `~/.config/opencode/skills/` and configured plugins in `~/.config/opencode/opencode.json` (e.g. `harness`, `obsidian-markdown`/`obsidian-cli`, `tokeneconomizer`). Skills and plugins are loaded by the OpenCode runtime, not by the TUI theme itself.
+
+## Optional local TUI status sync to Obsidian
+
+Separately from the theme TOML, you can show live Herdr TUI pane status inside your Obsidian history note without interfering with the 15-minute AI Harness exporter.
+
+On the author's machine this uses a small local script (`tui_riwayat_status.py`) run by a systemd user timer (`herdr-tui-riwayat.timer`) every 60 seconds. The script reads pane status from Herdr TUI with read-only CLI calls and rewrites only its own standalone block between `<!-- HERDR_TUI:STATUS:BEGIN -->` and `<!-- HERDR_TUI:STATUS:END -->` (under the heading `## Status Live Herdr TUI`). It never edits any `HARNESS:*` block owned by `riwayat_exporter.py`, so the two writers share one note safely.
+
+OpenCode sessions started inside Herdr TUI panes are also counted in the normal 15-minute history and token tables, because those `opencode` processes write to the same local OpenCode SQLite database (`session_v2`). The 60-second block adds a separate live view of TUI panes right now.
+
+> **Availability note:** `tui_riwayat_status.py` and its systemd units are a local companion setup on the author's machine. They are not included in `herdr-tui/` and are not installed by copying `config.toml`. Only enable the timer on a machine where you have installed and configured that helper script and pointed it at your own note path.
+
+When the helper is installed, its supported options are `--socket <path>` (env `HERDR_TUI_SOCKET`), `--target <file.md>` (env `HERDR_TUI_RIWAYAT_TARGET`), and `--dry-run` (prints the Markdown block without writing any file). On a machine that has the timer installed, turn automatic updates off with `systemctl --user disable --now herdr-tui-riwayat.timer` (already-written note content stays in place). Background and manual-note rules for the main exporter are in [`../docs/OBSIDIAN-RIWAYAT.md`](../docs/OBSIDIAN-RIWAYAT.md).
 
 ## Honest limits
 
