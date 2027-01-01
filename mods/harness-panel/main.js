@@ -114,6 +114,15 @@ export default class HarnessPanel extends View {
     this.input.on("focus", () => { this.inputFocused = true; });
     this.input.on("blur", () => { this.inputFocused = false; });
 
+    this.renameTarget = null; // { addr, kind: "coordinator"|"worker", current }
+    this.renameBusy = false;
+    this.renameFocused = false;
+    this.renameInput = InputState.new({ placeholder: "Nama baru…" });
+    this.renameInput.on("change", (_e, cx2) => cx2.notify());
+    this.renameInput.on("submit", (_e, cx2) => { this.submitRename(cx2); });
+    this.renameInput.on("focus", () => { this.renameFocused = true; });
+    this.renameInput.on("blur", () => { this.renameFocused = false; });
+
     this.handle = cx.focus_handle();
     if (!checking()) {
       cx.timer.every(2500, (cx2) => {
@@ -143,6 +152,8 @@ export default class HarnessPanel extends View {
             this.closeFocusedPaneGuarded();
           } else if (c === "close-focused-tab") {
             this.closeFocusedTabGuarded();
+          } else if (c === "rename-coord") {
+            this.renameActiveCoordinatorFromCommand(cx2);
           }
           cx2.notify();
         }
@@ -152,6 +163,7 @@ export default class HarnessPanel extends View {
 
   close() {
     try { this.input?.release(); } catch {}
+    try { this.renameInput?.release(); } catch {}
   }
 
   setMenu(menu, cx, refresh = false) {
@@ -216,6 +228,7 @@ export default class HarnessPanel extends View {
         return {
           addr: t.address,
           slot: slot === 999 ? null : slot,
+          customName: (t.labels?.["harness.name"] || "").trim() || null,
           task: t.labels?.["harness.task"] || p?.title || t.name || "worker",
           status: st,
           cwd: p?.cwd || t.cwd,
@@ -397,6 +410,119 @@ export default class HarnessPanel extends View {
     }
   }
 
+  isIdleStatus(st) {
+    const k = statusKeyOf(st);
+    return k === "idle" || k === "done";
+  }
+
+  renameActiveCoordinatorFromCommand(cx) {
+    const sp = spaces().find(s => s.active);
+    if (!sp) return;
+    const maps = this.liveMaps();
+    const coordTerm = maps.terms.find(t =>
+      t.labels?.["harness.role"] === "coordinator" && t.labels?.["harness.space"] === sp.id && t.state !== "finished");
+    if (!coordTerm) {
+      this.error = "Tidak ada Koordinator aktif di space ini untuk di-rename.";
+      cx?.notify();
+      return;
+    }
+    const cPane = maps.paneByTerm.get(coordTerm.address);
+    const cAg = maps.agByAddr.get(coordTerm.address);
+    const st = cAg?.status || cPane?.status || "idle";
+    this.activeMenu = "utama";
+    const curAlias = coordTerm.labels?.["harness.alias"] || "";
+    this.startRename("coordinator", coordTerm.address, curAlias, st, cx);
+  }
+
+  startRename(kind, addr, currentName, rawStatus, cx) {
+    if (!cx) return;
+    if (!this.isIdleStatus(rawStatus)) {
+      const stLabel = rawStatus === "working" ? "sedang bekerja" : rawStatus === "antri" ? "sedang antri tugas" : rawStatus === "blocked" ? "sedang menunggu konfirmasi" : `berstatus ${rawStatus || "?"}`;
+      notify({
+        title: "Rename hanya saat idle",
+        body: `${kind === "coordinator" ? "Koordinator" : "Worker"} ${stLabel}. Tunggu statusnya menjadi Idle atau Selesai dulu, lalu klik Rename lagi.`,
+        level: "warning",
+        timeout: 5000,
+      });
+      cx.notify();
+      return;
+    }
+    if (this.addOpen) {
+      this.addOpen = false;
+      this.input.blur();
+    }
+    this.pickerOpen = false;
+    this.error = null;
+    this.notice = null;
+    this.renameTarget = { addr, kind, current: currentName || "" };
+    this.renameInput.set_value(currentName || "");
+    if (currentName) {
+      try { this.renameInput.set_selected_range({ start: 0, end: currentName.length }); } catch {}
+    }
+    this.renameInput.focus();
+    cx.notify();
+  }
+
+  cancelRename(cx) {
+    this.renameTarget = null;
+    try { this.renameInput.blur(); } catch {}
+    cx?.notify();
+  }
+
+  submitRename(cx) {
+    const target = this.renameTarget;
+    if (!target || this.renameBusy || !cx) return;
+    const val = (this.renameInput.value() || "").trim();
+    if (!val) {
+      this.error = "Nama baru tidak boleh kosong. Ketik nama baru lalu Enter, atau Esc untuk batal.";
+      cx.notify();
+      return;
+    }
+    const addr = target.addr;
+    const kind = target.kind;
+    this.renameTarget = null;
+    try { this.renameInput.blur(); } catch {}
+    this.renameBusy = true;
+    this.error = null;
+    this.notice = null;
+    cx.notify();
+    cx.spawn(async (cx2) => {
+      try {
+        const r = await exec("python3", [this.script, "rename", addr, val], { timeout: 25000 });
+        let parsed = null;
+        try { parsed = JSON.parse((r.stdout || "").trim()); } catch {}
+        if (r.code !== 0 || !parsed || parsed.ok === false) {
+          this.error = parsed?.error || (r.stderr || r.stdout || "Gagal rename").slice(0, 300);
+        } else {
+          const newName = parsed.name || val;
+          this.notice = kind === "coordinator"
+            ? `Alias Koordinator berhasil diubah menjadi "${newName}"`
+            : `Nama worker berhasil diubah menjadi "${newName}"`;
+          notify({ title: "Nama diperbarui", body: this.notice, level: "info", timeout: 3500 });
+        }
+      } catch (e) {
+        this.error = String(e).slice(0, 300);
+      }
+      this.renameBusy = false;
+      cx2.notify();
+    });
+  }
+
+  buildRenameBox(t, target) {
+    const title = target.kind === "coordinator" ? "Alias baru Koordinator" : "Nama baru Worker";
+    return v_flex().w_full().p(8).gap(6).rounded(7).bg(t.raised).border_1().border_color(t.accent)
+      .on_mouse_down("left", (_e, c) => c.stop_propagation())
+      .on_click((_e, c) => c.stop_propagation())
+      .child(h_flex().w_full().items_center().justify_between()
+        .child(div().text_size(10.5).font_semibold().text_color(t.foreground).child(title))
+        .child(div().text_size(9.5).text_color(t.dim).child("Enter simpan · Esc batal")))
+      .child(Input.new(this.renameInput).w_full().h(32).px(8).rounded(6).border_1()
+        .border_color(this.renameFocused ? t.accent : t.input).bg(t.background).text_size(12).text_color(t.foreground))
+      .child(h_flex().w_full().gap(6).justify_end()
+        .child(this.smallBtn(t, `rename-cancel-${target.addr}`, "Batal", (c) => this.cancelRename(c), { allowWhenBusy: true }))
+        .child(this.smallBtn(t, `rename-save-${target.addr}`, this.renameBusy ? "Menyimpan…" : "Simpan", (c) => this.submitRename(c), { primary: true, allowWhenBusy: true })));
+  }
+
   goToPane(tabId, paneId) {
     if (tabId) run("tab.select", { id: tabId });
     if (paneId) run("pane.focus", { pane: paneId });
@@ -556,13 +682,26 @@ export default class HarnessPanel extends View {
     const progName = cPane?.program?.name || cPane?.program?.key || "Agent";
     const cAlias = coordTerm.labels?.["harness.alias"] || "Koordinator";
 
+    const coordIdle = this.isIdleStatus(cStatus);
     const coordCard = v_flex().w_full().p(9).gap(6).rounded(9).bg(t.surface).border_1().border_color(t.accent)
       .child(h_flex().w_full().items_center().justify_between()
         .child(h_flex().gap(6).items_center().flex_1().min_w(0)
           .child(div().w(8).h(8).rounded(4).bg(statusColorSafe(t, cStatus)).flex_none())
-          .child(div().flex_none().text_size(12).font_semibold().text_color(t.foreground).child(cAlias))
+          .child(div().flex_none().max_w(150).truncate().text_size(12).font_semibold().text_color(t.foreground)
+            .tooltip("Klik ganda atau klik Rename untuk mengganti alias saat idle")
+            .on_mouse_down("left", (e, cx2) => {
+              if (e.click_count === 2) {
+                cx2.stop_propagation();
+                this.startRename("coordinator", coordAddr, coordTerm.labels?.["harness.alias"] || "", cStatus, cx2);
+              }
+            })
+            .child(cAlias))
           .child(div().truncate().text_size(10.5).text_color(t.muted).child("· " + progName)))
-        .child(div().text_size(10.5).text_color(t.dim).child(coordAddr)))
+        .child(h_flex().gap(6).items_center().flex_none()
+          .child(this.smallBtn(t, `btn-rename-coord-${coordAddr}`, "Rename", (c) => {
+            this.startRename("coordinator", coordAddr, coordTerm.labels?.["harness.alias"] || "", cStatus, c);
+          }, { color: coordIdle ? t.accent : t.dim }))
+          .child(div().text_size(10.5).text_color(t.dim).child(coordAddr))))
       .child(h_flex().w_full().items_center().justify_between().gap(6)
         .child(div().flex_1().truncate().text_size(11).text_color(cStatus === "working" ? statusColorSafe(t, cStatus) : t.muted).child(
           cStatus === "working" ? "Sedang bekerja / merespons chat" : cStatus === "blocked" ? "Menunggu izin / keputusanmu" : (cPane?.name || cPane?.title || "Siap menerima chat")))
@@ -594,6 +733,9 @@ export default class HarnessPanel extends View {
           .child(div().text_size(11.5).text_color(t.foreground).child(`${o.label} · ${o.addr}`))
           .child(div().text_size(10.5).text_color(t.accent).child("Jadikan")));
       });
+    }
+    if (this.renameTarget && this.renameTarget.addr === coordAddr) {
+      coordCard.child(this.buildRenameBox(t, this.renameTarget));
     }
     view.child(coordCard);
 
@@ -631,20 +773,38 @@ export default class HarnessPanel extends View {
     }
 
     workers.forEach((w, idx) => {
+      const eff = this.effectiveWorkerState(w);
+      const wIdle = this.isIdleStatus(eff);
+      const slotTxt = w.slot ? `W${w.slot}` : "W?";
+      const startWRename = (c) => this.startRename("worker", w.addr, w.customName || "", eff, c);
       const row = v_flex().id(`worker-row-${w.addr}-${idx}`).w_full().p(8).gap(4).rounded(8)
         .bg(t.surface).border_1().border_color(t.border)
         .hover(s => s.bg(t.raised))
         .on_click(() => { this.goToPane(w.tab || wtab, w.pane); })
         .child(h_flex().w_full().items_center().gap(6)
           .child(div().w(7).h(7).rounded(4).bg(statusColorSafe(t, w.status)).flex_none())
-          .child(div().text_size(11.5).font_semibold().text_color(t.foreground).flex_none().child(w.slot ? `W${w.slot}` : "W?"))
-          .child(div().flex_1().truncate().text_size(11.5).text_color(t.foreground).child(w.task)))
+          .when(Boolean(w.customName), el => el
+            .child(div().flex_none().max_w(130).truncate().text_size(11.5).font_semibold().text_color(t.foreground)
+              .tooltip("Klik ganda untuk rename nama worker saat idle")
+              .on_mouse_down("left", (e, cx2) => { if (e.click_count === 2) { cx2.stop_propagation(); startWRename(cx2); } })
+              .child(w.customName))
+            .child(div().flex_none().px(4).pt(1).pb(1).rounded(4).bg(t.raised).text_size(9.5).text_color(t.dim).child(slotTxt))
+            .child(div().flex_1().truncate().text_size(10.5).text_color(t.dim).child(w.task)))
+          .when(!w.customName, el => el
+            .child(div().flex_none().text_size(11.5).font_semibold().text_color(t.foreground)
+              .on_mouse_down("left", (e, cx2) => { if (e.click_count === 2) { cx2.stop_propagation(); startWRename(cx2); } })
+              .child(slotTxt))
+            .child(div().flex_1().truncate().text_size(11.5).text_color(t.foreground).child(w.task))))
         .child(h_flex().w_full().items_center().justify_between()
           .child(h_flex().gap(6).items_center()
             .child(div().text_size(10.5).text_color(statusColorSafe(t, w.status)).child(w.status))
             .child(div().text_size(10).text_color(t.dim).child(w.addr))
             .when(w.subCount > 0, el => el.child(div().px(4).rounded(4).bg(t.raised).text_size(10).text_color(t.accent).child(`${w.subCount} sub-agen`))))
           .child(h_flex().gap(4)
+            .child(div().flex_none()
+              .on_mouse_down("left", (_e, c) => c.stop_propagation())
+              .on_click((_e, c) => c.stop_propagation())
+              .child(this.smallBtn(t, `w-ren-${w.addr}`, "Rename", startWRename, { color: wIdle ? t.accent : t.dim })))
             .when(Boolean(w.pane), el => el.child(this.smallBtn(t, `w-zoom-${w.addr}`, "Zoom", () => {
               this.goToPane(w.tab || wtab, w.pane);
               run("pane.zoom", { pane: w.pane });
@@ -652,6 +812,9 @@ export default class HarnessPanel extends View {
             .child(this.smallBtn(t, `w-ret-${w.addr}`, "Close", (c) => {
               this.runAction(["retire", w.addr, "--space", sp.id], `Menutup ${w.addr}…`, c, `Worker ${w.addr} ditutup`);
             }, { color: t.muted }))));
+      if (this.renameTarget && this.renameTarget.addr === w.addr) {
+        row.child(this.buildRenameBox(t, this.renameTarget));
+      }
       view.child(row);
     });
 
@@ -735,7 +898,8 @@ export default class HarnessPanel extends View {
           .hover(st => st.bg(t.hover))
           .on_click(() => this.goToPane(w.tab || ct?.labels?.["harness.workersTab"] || null, w.pane))
           .child(h_flex().w_full().items_center().gap(5)
-            .child(div().flex_none().text_size(10.5).font_semibold().text_color(t.foreground).child(w.slot ? `W${w.slot}` : "W?"))
+            .child(div().flex_none().max_w(150).truncate().text_size(10.5).font_semibold().text_color(t.foreground)
+              .child(w.customName ? `${w.customName} · W${w.slot || "?"}` : (w.slot ? `W${w.slot}` : "W?")))
             .child(div().flex_1().truncate().text_size(10.5).text_color(t.muted).child(w.task))
             .child(this.statusBadge(t, eff)))
           .child(h_flex().w_full().items_center().child(pathLink)));
@@ -890,6 +1054,11 @@ export default class HarnessPanel extends View {
     return v_flex().id("root").size_full().min_h(0).bg(t.chrome ?? t.surface).p(10).gap(8).text_color(t.foreground)
       .track_focus(this.handle)
       .on_key_down((e, c) => {
+        if (e.key === "escape" && this.renameTarget) {
+          this.cancelRename(c);
+          c.stop_propagation();
+          return;
+        }
         if (e.key === "escape" && this.addOpen) {
           this.addOpen = false;
           this.input.blur();

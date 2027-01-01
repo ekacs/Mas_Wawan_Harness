@@ -5,9 +5,11 @@ Sumber kebenaran adalah label terminal herdr-core:
   Koordinator: harness.role=coordinator, harness.space=<spaceId>,
                harness.workersTab=<tabId>, harness.argv_b64=<base64 JSON argv>,
                harness.ph=<placeholder shell terminal id> (opsional),
-               harness.briefed=1 (setelah briefing terkirim)
+               harness.briefed=1 (setelah briefing terkirim),
+               harness.alias=<alias publik koordinator: default mas_wawan / mas_wawan-N, bisa di-rename>
   Worker:      harness.role=worker, harness.space=<spaceId>, harness.slot=1..13,
-               harness.task=<ringkasan singkat>, herdr.space, herdr.tab=<workersTabId>
+               harness.task=<ringkasan singkat>, herdr.space, herdr.tab=<workersTabId>,
+               harness.name=<nama kustom worker dari rename (opsional; slot tetap W1..W13)>
   Sub-agen milik worker: dibuat worker dengan `hc run` biasa (parent = id worker, tanpa label herdr.tab).
 """
 
@@ -392,36 +394,42 @@ def ensure_aliases_unlocked():
     items.sort(key=lambda x: (x[0], x[1]))
 
     used_nums = set()
-    owner_by_num = {}
+    used_labels = set()
+    owner_alias = {}
     need = []
     for created, addr, labels in items:
-        al = labels.get("harness.alias") or ""
-        m = ALIAS_RE.match(al.strip()) if al else None
-        n = 1 if (m and not m.group(1)) else (int(m.group(1)) if m else None)
-        if n is not None and n >= 1 and n not in used_nums:
-            used_nums.add(n)
-            owner_by_num[n] = addr
+        al = (labels.get("harness.alias") or "").strip()
+        if al and al.lower() not in used_labels:
+            used_labels.add(al.lower())
+            owner_alias[addr] = al
+            m = ALIAS_RE.match(al)
+            if m:
+                n = 1 if not m.group(1) else int(m.group(1))
+                if n >= 1:
+                    used_nums.add(n)
         else:
             need.append(addr)
 
     next_search = 1
     assigned_new = []
     for addr in need:
-        while next_search in used_nums:
+        while True:
+            cand = alias_name_for_num(next_search)
+            if next_search not in used_nums and cand.lower() not in used_labels:
+                break
             next_search += 1
         n = next_search
         used_nums.add(n)
-        owner_by_num[n] = addr
         al = alias_name_for_num(n)
+        used_labels.add(al.lower())
+        owner_alias[addr] = al
         try:
             hc_label(addr, **{"harness.alias": al})
         except Exception:
             pass
         assigned_new.append((addr, al))
 
-    result = {}
-    for n, addr in sorted(owner_by_num.items()):
-        result[addr] = alias_name_for_num(n)
+    result = dict(owner_alias)
 
     # Samakan judul pane untuk yang baru ditetapkan
     for addr, al in assigned_new:
@@ -456,13 +464,198 @@ def alias_lookup_maps():
 
 def resolve_alias_addr(ref):
     s = (ref or "").strip()
-    if not ALIAS_RE.match(s):
+    if not s or s.lower() in ("coord", "koordinator", "my-coord"):
         return None
     _, al2a = alias_lookup_maps()
     addr = al2a.get(s.lower())
     if not addr:
-        raise HarnessError(f"Tidak ada Koordinator aktif dengan alias '{ref}'. Jalankan `harness contacts` untuk melihat alias yang sedang aktif.")
+        if ALIAS_RE.match(s):
+            raise HarnessError(f"Tidak ada Koordinator aktif dengan alias '{ref}'. Jalankan `harness contacts` untuk melihat alias yang sedang aktif.")
+        return None
     return addr
+
+
+# ---------- Rename alias Koordinator & nama Worker saat idle ----------
+
+RENAME_RESERVED = {"coord", "koordinator", "my-coord", "all", "semua"}
+RENAME_ADDR_RE = re.compile(r"^t[0-9a-z]+$", re.I)
+RENAME_SLOT_RE = re.compile(r"^(?:w)?\d{1,2}$", re.I)
+
+
+def clean_rename_value(raw, kind):
+    s = " ".join((raw or "").split())
+    if not s:
+        raise HarnessError("Nama/alias baru tidak boleh kosong.")
+    if len(s) > 32:
+        raise HarnessError("Nama/alias maksimal 32 karakter.")
+    if any(ch in s for ch in ('"', "<", ">")) or any(ord(ch) < 32 for ch in s):
+        raise HarnessError('Nama/alias tidak boleh mengandung karakter ", <, atau >.')
+    if s.lower() in RENAME_RESERVED:
+        raise HarnessError(f"Nama '{s}' dicadangkan sistem komunikasi. Pilih nama lain.")
+    if RENAME_ADDR_RE.match(s):
+        raise HarnessError(f"Nama '{s}' terlalu mirip alamat terminal (mis. t8). Pilih nama lain.")
+    if kind == "worker" and RENAME_SLOT_RE.match(s):
+        raise HarnessError(f"Nama worker '{s}' bentrok dengan nomor slot (mis. W1 atau 2). Pilih nama lain yang bukan nomor slot.")
+    return s
+
+
+def agent_state_of(info):
+    st = (info or {}).get("status")
+    if isinstance(st, dict):
+        return st.get("state") or "idle"
+    if isinstance(st, str) and st:
+        return st
+    return "idle"
+
+
+def rename_block_reason(info, role=None):
+    """Mengembalikan alasan penolakan bila agent tidak sedang idle (None bila boleh rename)."""
+    state = agent_state_of(info)
+    if state in ("working", "blocked", "antri", "error"):
+        return f"Status agent saat ini '{state}', bukan idle. Rename hanya bisa saat idle (Idle/Selesai)."
+    labels = (info or {}).get("labels") or {}
+    role = role or labels.get("harness.role")
+    addr = (info or {}).get("address")
+    if role == "worker" and addr and state == "idle":
+        try:
+            if TASK_LEDGER.exists():
+                ledger = json.loads(TASK_LEDGER.read_text(encoding="utf-8")) or {}
+                rec = ledger.get(addr) or {}
+                sent_ms = rec.get("sent_at_ms")
+                age_ms = time.time() * 1000 - int(sent_ms or 0)
+                if sent_ms and 0 <= age_ms <= 45000:
+                    return "Worker baru saja menerima tugas (status Antri). Tunggu sampai benar-benar idle."
+        except Exception:
+            pass
+    return None
+
+
+def worker_pane_title(labels, task_text=None):
+    labels = labels or {}
+    slot = labels.get("harness.slot") or "?"
+    cname = (labels.get("harness.name") or "").strip()
+    if cname:
+        return f"{cname} · W{slot}"[:40]
+    short = task_text if task_text is not None else labels.get("harness.task")
+    short = " ".join(str(short or "worker").split())[:32]
+    return f"W{slot} · {short}"[:40]
+
+
+def rename_terminal_pane(term_addr, title):
+    try:
+        pid = pane_id_of_terminal(term_addr)
+        if pid:
+            app_do("pane.rename", pane=pid, name=title)
+    except Exception:
+        pass
+
+
+def resolve_rename_target(ref, space_id=None):
+    s = (ref or "").strip()
+    if not s:
+        raise HarnessError("Target rename wajib diisi (alamat t..., alias koordinator, 'coord', slot W1, atau nama worker).")
+    caller = os.environ.get("HC_TERMINAL_ID")
+    if caller:
+        try:
+            ci = hc(["get", caller])
+            cl = ci.get("labels") or {}
+            space_id = space_id or cl.get("harness.space") or cl.get("herdr.space")
+        except Exception:
+            pass
+    if s.lower() in ("coord", "koordinator", "my-coord"):
+        sp = space_id or resolve_space_id(None)
+        c = find_coordinator_for_space(sp) if sp else None
+        if not c:
+            raise HarnessError(f"Tidak ada Koordinator aktif di workspace {sp}.")
+        return c
+    if RENAME_ADDR_RE.match(s):
+        try:
+            d = hc(["get", s])
+            if d.get("address"):
+                return d["address"]
+        except Exception:
+            pass
+    try:
+        al = resolve_alias_addr(s)
+        if al:
+            return al
+    except HarnessError:
+        pass
+    try:
+        return resolve_worker_ref(s, space_id)
+    except HarnessError:
+        pass
+    try:
+        d = hc(["get", s])
+        if d.get("address"):
+            return d["address"]
+    except Exception:
+        pass
+    raise HarnessError(f"Target '{ref}' tidak ditemukan di antara Koordinator/Worker yang aktif.")
+
+
+def cmd_rename(args):
+    target_addr = resolve_rename_target(args.ref, args.space)
+    info = hc(["get", target_addr])
+    labels = info.get("labels") or {}
+    role = labels.get("harness.role")
+    if role not in ("coordinator", "worker"):
+        raise HarnessError(f"Terminal {target_addr} bukan Koordinator atau Worker AI Harness (label harness.role tidak ditemukan).")
+
+    state = agent_state_of(info)
+    reason = rename_block_reason(info, role)
+    if reason and not args.force:
+        who = f"Koordinator '{labels.get('harness.alias') or target_addr}'" if role == "coordinator" else f"Worker {target_addr}"
+        raise HarnessError(f"{who} belum bisa di-rename: {reason}")
+
+    reset = bool(args.reset)
+    raw_name = args.name
+    if not reset and (raw_name is None or not str(raw_name).strip()):
+        raise HarnessError("Nama baru wajib diisi, atau gunakan --reset untuk mengembalikan nama otomatis.")
+
+    if role == "coordinator":
+        old_name = (labels.get("harness.alias") or "").strip()
+        with state_lock():
+            if reset:
+                hc_label(target_addr, **{"harness.alias": ""})
+                final_name = ensure_aliases_unlocked().get(target_addr) or alias_name_for_num(1)
+            else:
+                final_name = clean_rename_value(raw_name, "coordinator")
+                raw = [t for t in hc_ls(labels={"harness.role": "coordinator"}) if t.get("state") == "live" and t.get("address") != target_addr]
+                infos = hc_get_many([t["address"] for t in raw])
+                for other_addr, od in infos.items():
+                    oal = ((od.get("labels") or {}).get("harness.alias") or "").strip()
+                    if oal and oal.lower() == final_name.lower():
+                        raise HarnessError(f"Alias '{final_name}' sudah dipakai Koordinator lain ({other_addr}).")
+                hc_label(target_addr, **{"harness.alias": final_name})
+        rename_terminal_pane(target_addr, final_name)
+    else:
+        slot = labels.get("harness.slot") or "?"
+        old_name = (labels.get("harness.name") or "").strip() or f"W{slot}"
+        if reset:
+            hc_label(target_addr, **{"harness.name": ""})
+            final_name = f"W{slot}"
+            pane_title = worker_pane_title({**labels, "harness.name": ""})
+        else:
+            final_name = clean_rename_value(raw_name, "worker")
+            wspace = labels.get("harness.space") or labels.get("herdr.space")
+            live_w = [t for t in hc_ls(labels={"harness.role": "worker"}) if t.get("state") == "live" and t.get("address") != target_addr]
+            details = hc_get_many([t["address"] for t in live_w])
+            for other_addr, od in details.items():
+                ol = od.get("labels") or {}
+                ospace = ol.get("harness.space") or ol.get("herdr.space")
+                oname = (ol.get("harness.name") or "").strip()
+                if oname and oname.lower() == final_name.lower() and (ospace == wspace):
+                    raise HarnessError(f"Nama '{final_name}' sudah dipakai worker lain di workspace ini ({other_addr}).")
+            hc_label(target_addr, **{"harness.name": final_name})
+            pane_title = worker_pane_title({**labels, "harness.name": final_name})
+        rename_terminal_pane(target_addr, pane_title)
+
+    out_json({
+        "ok": True, "renamed": True, "reset": reset,
+        "target": target_addr, "role": role,
+        "old_name": old_name, "name": final_name, "status": state,
+    })
 
 
 # ---------- Pemetaan space & koordinator lewat label ----------
@@ -538,6 +731,8 @@ def get_workers_for_space(space_id):
             "address": a,
             "slot": slot or None,
             "name": d.get("name"),
+            "custom_name": (labels.get("harness.name") or "").strip() or None,
+            "display_name": ((labels.get("harness.name") or "").strip() or (f"W{slot}" if slot else "Worker")),
             "status": status or ("live" if d.get("state") == "live" else d.get("state")),
             "cwd": fg.get("cwd") or d.get("cwd"),
             "task": labels.get("harness.task"),
@@ -1068,7 +1263,16 @@ def spawn_worker_once(space_id, coord_addr, workers_tab, task, cwd=None, agent=N
             raise HarnessError(f"Sudah {len(workers)} worker aktif (maksimum {MAX_WORKERS} bersamaan). Gunakan kembali worker yang idle lewat `harness send <ref> \"<tugas>\"`, atau minta pengguna menutup worker lewat tombol Close — jangan menutup worker atas inisiatif sendiri.")
         used_slots = {w["slot"] for w in workers if w["slot"]}
         slot = next(i for i in range(1, MAX_WORKERS + 1) if i not in used_slots)
-        header_name = f"W{slot} · {name_label or task_short}"[:40]
+        custom_spawn_name = None
+        if name_label and name_label.strip():
+            try:
+                custom_spawn_name = clean_rename_value(name_label, "worker")
+            except HarnessError:
+                custom_spawn_name = None
+        if custom_spawn_name:
+            header_name = f"{custom_spawn_name} · W{slot}"[:40]
+        else:
+            header_name = f"W{slot} · {task_short}"[:40]
 
         base_name = re.sub(r"[^a-z0-9_-]", "", (name_label or f"w{slot}").lower())[:24] or f"w{slot}"
         tname = base_name
@@ -1107,8 +1311,10 @@ def spawn_worker_once(space_id, coord_addr, workers_tab, task, cwd=None, agent=N
             "--label", f"harness.space={space_id}",
             "--label", f"harness.slot={slot}",
             "--label", f"harness.task={short_label}",
-            tmpl_name, task,
         ]
+        if custom_spawn_name:
+            args += ["--label", f"harness.name={custom_spawn_name}"]
+        args += [tmpl_name, task]
         run_res = hc(args, timeout=20)
         address = run_res.get("address")
         if not address:
@@ -1249,7 +1455,10 @@ def cmd_retry_first(args):
 
 
 def resolve_worker_ref(ref, space_id=None):
-    al = resolve_alias_addr(ref)
+    try:
+        al = resolve_alias_addr(ref)
+    except HarnessError:
+        al = None
     if al:
         return al
     # Jika space_id tidak diberikan, ikuti space milik terminal pemanggil (anti tertukar antar workspace)
@@ -1280,11 +1489,17 @@ def resolve_worker_ref(ref, space_id=None):
     if space_id:
         labels_filter["harness.space"] = space_id
     live = [t for t in hc_ls(labels=labels_filter) if t.get("state") == "live"]
+    details = hc_get_many([t["address"] for t in live]) if live else {}
+    ref_low = ref.lower()
+    for t in live:
+        d = details.get(t["address"]) or {}
+        cname = (((d.get("labels") or {}).get("harness.name")) or "").strip().lower()
+        if cname and cname == ref_low:
+            return t["address"]
     for t in live:
         if t.get("name") == ref:
             return t["address"]
     if target_slot is not None:
-        details = hc_get_many([t["address"] for t in live])
         for a, d in details.items():
             sl = (d.get("labels") or {}).get("harness.slot")
             if sl == str(target_slot):
@@ -1356,7 +1571,8 @@ def cmd_status(args):
         fm_warn = ""
         if isinstance(fm, dict) and fm.get("sent") is False:
             fm_warn = f" [PERINGATAN pesan pertama belum terkirim: {fm.get('reason')}]"
-        print(f"  W{w['slot'] or '?'} {w['address']} [{w['status']}] sub-agen={w['sub_agents']} cwd={w['cwd']}\n     tugas: {w['task'] or '-'}{fm_warn}")
+        wdisp = f"{w['custom_name']} (W{w['slot'] or '?'})" if w.get("custom_name") else f"W{w['slot'] or '?'}"
+        print(f"  {wdisp} {w['address']} [{w['status']}] sub-agen={w['sub_agents']} cwd={w['cwd']}\n     tugas: {w['task'] or '-'}{fm_warn}")
 
 
 def cmd_get(args):
@@ -1496,6 +1712,8 @@ def cmd_contacts(args):
             "address": a,
             "space": labels.get("harness.space") or labels.get("herdr.space"),
             "slot": labels.get("harness.slot"),
+            "name": (labels.get("harness.name") or "").strip() or None,
+            "display_name": (labels.get("harness.name") or "").strip() or f"W{labels.get('harness.slot') or '?'}",
             "status": st.get("state") if isinstance(st, dict) else None,
             "task": labels.get("harness.task") or d.get("name") or "",
             "cwd": (d.get("foreground") or {}).get("cwd") or d.get("cwd"),
@@ -1534,7 +1752,7 @@ def cmd_contacts(args):
             "space_name": space_display_name(space_id),
         },
         "rules": [
-            'Setiap Koordinator punya alias publik (mas_wawan, mas_wawan-2, dst.) yang bisa langsung dipakai sebagai <ref> di `harness talk`, mis. `harness talk mas_wawan-2 "<pesan>"`.',
+            'Setiap Koordinator punya alias publik (default mas_wawan / mas_wawan-N; pengguna bisa me-rename-nya saat idle) yang bisa langsung dipakai sebagai <ref> di `harness talk`, mis. `harness talk mas_wawan-2 "<pesan>"`. Worker yang sudah di-rename juga bisa dipanggil lewat field `name`/`display_name`-nya (slot W1..W13 tetap berlaku).',
             "Koordinator boleh berkomunikasi & bekerja sama dengan Koordinator di workspace mana pun (lintas workspace) lewat `harness talk <alamat-koordinator> \"<pesan>\"`.",
             "Antar agen (Worker) hanya boleh berkomunikasi & bekerja sama jika berada dalam satu workspace yang sama (sesama worker di space yang sama, atau dengan Koordinator workspace-nya).",
             "Worker tidak boleh berkirim pesan/mengatur worker atau koordinator di workspace lain, dan Koordinator tidak langsung memerintah worker milik workspace lain.",
@@ -1649,8 +1867,7 @@ def cmd_send(args):
                 for term in t.get("terminals", []):
                     if term["terminal"] == addr and term.get("pane"):
                         info = hc(["get", addr])
-                        slot = (info.get("labels") or {}).get("harness.slot", "?")
-                        app_do("pane.rename", pane=term["pane"], name=f"W{slot} · {short_label}"[:40])
+                        app_do("pane.rename", pane=term["pane"], name=worker_pane_title(info.get("labels") or {}, short_label))
     except Exception:
         pass
     record_task_dispatch(addr, args.text)
@@ -1970,6 +2187,14 @@ def build_parser():
     pl.add_argument("--no-notify", action="store_true", help="Ubah label tanpa mengirim pesan pemberitahuan ke koordinator")
     pl.add_argument("--force", action="store_true")
     pl.set_defaults(func=cmd_policy)
+
+    rn = sub.add_parser("rename", help="Rename alias Koordinator atau nama Worker saat agent idle (metadata instan, tanpa membangunkan agent)")
+    rn.add_argument("ref", help="Alamat terminal (mis. t8), alias koordinator, 'coord', slot worker (mis. W1 / 1), atau nama worker")
+    rn.add_argument("name", nargs="?", help="Nama alias / nama worker baru (maks 32 karakter, unik)")
+    rn.add_argument("--reset", action="store_true", help="Kembalikan ke alias/nama otomatis bawaan (mas_wawan... atau W<slot>)")
+    rn.add_argument("--space", help="Space ID konteks untuk ref 'coord' atau pencarian nama worker")
+    rn.add_argument("--force", action="store_true", help="Paksa rename meski status agent bukan idle (default: tolak bila tidak idle)")
+    rn.set_defaults(func=cmd_rename)
 
     s = sub.add_parser("spawn", help="Buat worker baru (pane di tab Workers)")
     s.add_argument("--task", required=True)

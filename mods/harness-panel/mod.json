@@ -1,4 +1,11 @@
 {
   "place": "none",
-  "title": "AI Harness"
+  "title": "AI Harness",
+  "palette": [
+    {
+      "title": "Rename Alias Koordinator (AI Harness)",
+      "command": "harness-panel.rename-coord",
+      "words": "rename alias koordinator nama harness"
+    }
+  ]
 }

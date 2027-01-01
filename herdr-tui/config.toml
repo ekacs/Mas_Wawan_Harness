@@ -1,0 +1,66 @@
+# Herdr TUI configuration — AI Harness theme (graphite chrome + Tokyo Night #7aa2f7 accent)
+# Standalone AI Harness theme for Herdr TUI. Merge or copy into ~/.config/herdr/config.toml.
+onboarding = false
+
+[theme]
+name = "tokyo-night"
+auto_switch = false
+
+[theme.custom]
+# AI Harness accent (Mas_Wawan_Harness.json colors.accent = #7aa2f7)
+accent = "#7aa2f7"
+# Graphite chrome & surfaces (pixel-verified from live Herdr App Mas_Wawan_Harness window)
+panel_bg = "#141414"
+sidebar_bg = "#101114"
+active_row_bg = "#202020"
+selection_bg = "#264f78"
+surface0 = "#17191d"
+surface1 = "#202020"
+surface_dim = "#2c2e31"
+# Text hierarchy
+text = "#eeeeef"
+subtext0 = "#a9adb3"
+overlay1 = "#b8bcc2"
+overlay0 = "#8b8f95"
+mauve = "#bb9af7"
+blue = "#7aa2f7"
+peach = "#fb923c"
+# Agent status colors mapped to TUI status_color tokens to match AI Harness STATUS_META:
+# Working -> yellow (#eab308), Blocked -> red (#f97316), Done -> teal (#22c55e), Idle -> green (#94a3b8)
+yellow = "#eab308"
+red = "#f97316"
+teal = "#22c55e"
+green = "#94a3b8"
+
+[ui]
+# Distinct glyphs (x blocked, half-circle working, check done, circle idle) + STATUS_META colors
+status_indicators = "symbols"
+# Keep sidebar open and slightly wider for agent labels (default 26, range 18..36)
+sidebar_width = 30
+sidebar_min_width = 20
+sidebar_max_width = 36
+sidebar_start_collapsed = false
+sidebar_collapsed_mode = "compact"
+# Attention queue: agents that need confirmation (blocked) or recently finished sort first
+agent_panel_sort = "priority"
+# Clean internal split dividers (#2c2e31 via surface_dim) without an extra outer window frame
+pane_borders = "auto"
+pane_outer_borders = false
+# Show agent identity on pane borders (echoes AI Harness harness-pane headers)
+show_agent_labels_on_pane_borders = true
+hide_tab_bar_when_single_tab = false
+tab_bar_position = "top"
+window_title = "{workspace} — AI Harness"
+
+[ui.sidebar.agents]
+row_gap = 0
+# AI Harness style agent card: line 1 = status glyph + agent name, line 2 = colored status text + workspace
+rows = [
+  ["state_icon", { token = "agent", fg = "#eeeeef", bold = true }],
+  ["state_text", "workspace"],
+]
+
+[keys]
+# Additional non-conflicting agent navigation (both unbound by default; no default key overwritten)
+next_agent = "prefix+a"
+previous_agent = "prefix+shift+a"
