@@ -141,7 +141,7 @@ Markers have exact syntax `<!-- HARNESS:NAME:BEGIN -->` and `<!-- HARNESS:NAME:E
 | `LIVE` | `<!-- HARNESS:LIVE:BEGIN -->` … `<!-- HARNESS:LIVE:END -->` | `## Tabel Riwayat Kerja Semua Workspace`: currently live agents (`Proyek (Workspace)`, `Peran`, `Agent / Alias`, `Tugas yang Dikerjakan`, `Status`, `Direktori Kerja`) |
 | `HISTORY` | `<!-- HARNESS:HISTORY:BEGIN -->` … `<!-- HARNESS:HISTORY:END -->` | `## Riwayat Kerja Berkelanjutan — Kronologis Sesi`: the cumulative 9-column session table plus a `> [!note]` note on how upsert and retention work |
 | `LEGEND` | `<!-- HARNESS:LEGEND:BEGIN -->` … `<!-- HARNESS:LEGEND:END -->` | `## Tabel Legenda Indikator Status`: meaning of the 6 status badges (`🟡` working, `🔵` antri ≤90 detik, `⚪` idle, `🟠` blocked, `🟢` done, `🔴` error) |
-| `USAGE` | `<!-- HARNESS:USAGE:BEGIN -->` … `<!-- HARNESS:USAGE:END -->` | `## Penggunaan Token, Biaya, dan Waktu` with `### Tabel Total Penggunaan Seluruh Proyek`, `### Tabel Penggunaan per Proyek`, and `### Tabel Keterangan Metrik Penggunaan` |
+| `USAGE` | `<!-- HARNESS:USAGE:BEGIN -->` … `<!-- HARNESS:USAGE:END -->` | `## Penggunaan Token, Biaya, dan Waktu` with `### Tabel Total Penggunaan Seluruh Proyek` (OpenCode vs Antigravity token and cost rows plus a `> [!info]` callout about OpenCode Console coverage), `### Tabel Penggunaan per Proyek`, and `### Tabel Keterangan Metrik Penggunaan` |
 | `FOOTER` | `<!-- HARNESS:FOOTER:BEGIN -->` … `<!-- HARNESS:FOOTER:END -->` | Horizontal rule and italic maintenance note about 15-minute updates, non-deleting upsert, and `stop`/`once` commands |
 
 `USAGE` (per-project and total token/cost/time summaries) is deliberately separate from `HISTORY` (chronological session rows), so summary aggregation never rewrites or reorders your history table.
@@ -205,7 +205,7 @@ Each write serializes the complete Markdown string, writes it to `<filename>.tmp
 
 ### Data sources read
 
-- **OpenCode**: `~/.local/share/opencode/opencode.db` opened via `file:...?mode=ro`. Reads `session_v2` (`id`, `slug`, `title`, `directory` with `project.worktree` fallback, `agent`, `model` parsed for model ID, `parent_id`, `time_created`, `time_updated`, `cost`, `tokens_input`, `tokens_output`, `tokens_reasoning`, `tokens_cache_read`, `tokens_cache_write`) and `session_message` for active duration (`type='assistant'`, summing positive `coalesce(completed, time_updated) - coalesce(created, time_created)` durations).
+- **OpenCode**: `~/.local/share/opencode/opencode.db` opened via `file:...?mode=ro`. Reads `session_v2` (`id`, `slug`, `title`, `directory` with `project.worktree` fallback, `agent`, `model` parsed for model ID, `parent_id`, `time_created`, `time_updated`, `cost`, `tokens_input`, `tokens_output`, `tokens_reasoning`, `tokens_cache_read`, `tokens_cache_write`) and `session_message` for active duration (`type='assistant'`, summing positive `coalesce(completed, time_updated) - coalesce(created, time_created)` durations) plus per-model token buckets (deduplicated by message ID) for the OpenCode reference cost.
 - **Antigravity**: `~/.gemini/antigravity-cli/conversations/*.db` (`steps` with `step_type=15`, reading start timestamp from field 1, end timestamp from field 6, and token usage from field 9 subfields: input = subfield 2, cache read = subfield 5, output = subfield 3) plus `~/.gemini/antigravity-cli/conversation_summaries.db` for title, agent, folder, and last-modified metadata. Step durations between `0` and `3,600,000` ms are summed into `active_ms`, and conversations with no positive timestamp are skipped.
 - **Claude Code is not read** by this exporter (Claude stores logs in `~/.claude/projects/**/*.jsonl`, which this exporter does not parse), matching the limits of `Penggunaan` in the sidebar.
 
@@ -223,9 +223,19 @@ Formula per Antigravity session:
 
 This figure is labeled `estimasi` (and `≈` in the cell). It is an opportunity-cost comparison against public API list prices, not a charge on your credit card. Antigravity records in this exporter have `cost_native = 0.0`.
 
-For OpenCode, `cost_native` comes directly from `session_v2.cost` reported by the provider/harness, and `cost_est` is set to `0.0` in this exporter's OpenCode collector. On subscription models such as OpenCode Go, native `cost` is `0.0` and the cell displays `$0.00 native` even though tokens were consumed. Read the two columns accordingly: OpenCode `native` is provider-reported billing metadata, while Antigravity `estimasi` is a reference-rate estimate.
+OpenCode gets the same treatment since the 2027-01-02 fix. `usage_stats.py` keeps an `OC_REF_RATES` table of per-model USD-per-million-token rates snapshotted from `https://models.dev/api.json`, the price catalog OpenCode itself uses for the dollar figures in OpenCode Console:
 
-In `USAGE` tables, `Biaya Native ($) dari Provider` sums native cost and `Estimasi Referensi ($) Antigravity` sums Antigravity estimates; `Total Biaya ($)` adds them together as a combined reference figure.
+- `opencode-go/kimi-k3.2-flash`: input `$0.30`, output `$1.20`, cache read `$0.006`, cache write `$0.30`
+- `opencode-go/kimi-k3`: input `$3.00`, output `$15.00`, cache read `$0.30`, cache write `$3.00`
+- free-tier models (`opencode/crux-alpha-free`, `opencode/mimo-v2.6-flash-free`, and friends): all zero
+
+Per-session OpenCode cost sums the assistant messages (deduplicated by message ID) bucket by bucket, prices reasoning at the output rate, and prices any positive remainder between the `session_v2` summary columns and the summed messages at the dominant model's rates, so the session rows and the `USAGE` total stay in step. Models missing from the table keep their tokens in the totals and are surfaced through `totals["oc_models_without_rate"]`, which the `USAGE` block turns into a warning callout instead of quietly counting them at `$0`.
+
+This is why the OpenCode Console dollar figure and this export agree. When the Console showed `$4.73` for the account, the local reference cost computed from the same models.dev rates came out the same to within cents — the value only moves as live sessions add tokens. Native cost stays `$0.00` on OpenCode Go because the subscription is not billed per token; the reference figure is a price comparison, not an extra invoice on top of the plan.
+
+The token counts can still differ, and the callout under the totals table says why: local OpenCode data starts at the first stored session (31 December 2026 on this machine), while the Console covers the account's billing period, any other machines on the account, and in-flight server-side requests. A Console total such as 178.2M tokens against a smaller local figure is mostly extra cache-read tokens, which is why the dollar totals match even when the token totals do not.
+
+In `USAGE` tables, `Biaya Native ($) dari Provider` sums provider-reported native cost. `Estimasi Referensi OpenCode ($)` and `Estimasi Referensi Antigravity ($)` are kept apart, `Total Estimasi Referensi ($)` adds the two, and `Total Biaya ($) (Native + Estimasi Referensi)` is native plus that total. The token rows follow the same split: `Total Token Gabungan (OpenCode + Antigravity)` equals `Total Token OpenCode` + `Total Token Antigravity`, with per-bucket rows under the OpenCode heading and conversation counts under the Antigravity heading.
 
 ### Small rounding differences between tables and rows
 
@@ -305,7 +315,7 @@ Your old note at the previous path is left untouched by `stop` and by the move. 
 
 The exporter only rewrites the inner text of its own `<!-- HARNESS:<NAME>:BEGIN -->` and `<!-- HARNESS:<NAME>:END -->` pairs (and inserts `HISTORY` before `LEGEND` if `HISTORY` is missing). Every byte outside those pairs is left untouched, including blocks managed by separate tools on the same note.
 
-For example, a local Herdr TUI live-status helper may maintain `<!-- HERDR_TUI:STATUS:BEGIN --> ... <!-- HERDR_TUI:STATUS:END -->` (a `## Status Live Herdr TUI` section) on the same Markdown file. Because that block sits outside `HARNESS:*` pairs, `riwayat_exporter.py` never modifies or deletes it. Place any custom or external block either above `<!-- HARNESS:INTRO:BEGIN -->` or below `<!-- HARNESS:FOOTER:END -->`, and never put non-`HARNESS` markers inside a `HARNESS:*` pair.
+For example, a local Herdr TUI live-status helper may maintain `<!-- HERDR_TUI:STATUS:BEGIN --> ... <!-- HERDR_TUI:STATUS:END -->` (a `## Status Live Herdr TUI` section) on the same Markdown file. Because that block sits outside `HARNESS:*` pairs, `riwayat_exporter.py` never modifies or deletes it. On this machine that block is refreshed every 60 seconds by the systemd user timer `herdr-tui-riwayat.timer` (running `tui_riwayat_status.py`); the two writers each touch only their own marker pair, so one run can never erase the other's block. Place any custom or external block either above `<!-- HARNESS:INTRO:BEGIN -->` or below `<!-- HARNESS:FOOTER:END -->`, and never put non-`HARNESS` markers inside a `HARNESS:*` pair.
 
 ## Limits at a glance
 
