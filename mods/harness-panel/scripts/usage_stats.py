@@ -5,6 +5,10 @@ Sumber data (semuanya dibaca read-only):
   1. OpenCode (~/.local/share/opencode/opencode.db)
      - Token: tokens_input, tokens_output, tokens_reasoning, tokens_cache_read, tokens_cache_write (bucket terpisah).
      - Biaya $ native: kolom `cost` yang dilaporkan OpenCode (model langganan OpenCode Go melaporkan 0.0).
+     - Biaya $ referensi OpenCode: bucket token per model dari pesan assistant (dedupe per ID pesan)
+       dikalikan tarif models.dev pada OC_REF_RATES; reasoning dihargai sebagai output. Sisa positif
+       antara kolom ringkasan session_v2 dan jumlah pesan dihargai dengan tarif model dominan sesi.
+       Nilai ini ekuivalen harga API seperti di OpenCode Console, bukan tagihan tambahan langganan.
      - Waktu aktif: jumlah durasi pesan assistant (completed - created) dalam milidetik, sehingga tidak menghitung
        jeda saat manusia sedang berpikir/mengetik antar giliran.
   2. Antigravity (~/.gemini/antigravity-cli/conversations/*.db + conversation_summaries.db)
@@ -39,6 +43,36 @@ AGY_CONV_DIR = AGY_DIR / "conversations"
 AGY_REF_IN = 2.0
 AGY_REF_CR = 0.10
 AGY_REF_OUT = 10.0
+
+# Tarif referensi OpenCode (USD per 1 juta token), snapshot 2027-01-02 dari
+# https://models.dev/api.json — katalog harga yang juga dipakai OpenCode untuk
+# angka $ di OpenCode Console. Ini nilai pembanding harga API, BUKAN tagihan
+# tambahan di luar paket langganan. Reasoning dihargai sebagai output.
+# Model tanpa tarif di sini tetap dihitung tokennya dan dilaporkan lewat
+# totals["oc_models_without_rate"] agar tidak pernah dihitung diam-diam sebagai $0.
+OC_REF_SOURCE = "models.dev/api.json snapshot 2027-01-02"
+OC_REF_RATES = {
+    "opencode-go/kimi-k3.2-flash": {"input": 0.3, "output": 1.2, "cache_read": 0.006, "cache_write": 0.3},
+    "opencode-go/kimi-k3": {"input": 3.0, "output": 15.0, "cache_read": 0.3, "cache_write": 3.0},
+    "opencode/crux-alpha-free": {"input": 0.0, "output": 0.0, "cache_read": 0.0, "cache_write": 0.0},
+    "opencode/mimo-v2.6-flash-free": {"input": 0.0, "output": 0.0, "cache_read": 0.0, "cache_write": 0.0},
+    "opencode/mimo-v2-flash-free": {"input": 0.0, "output": 0.0, "cache_read": 0.0, "cache_write": 0.0},
+    "opencode-go/mimo-v2.6-flash": {"input": 0.14, "output": 0.28, "cache_read": 0.0028, "cache_write": 0.0},
+}
+# Fallback berdasarkan id model saja bila provider berbeda (mis. moonshotai/kimi-k3).
+OC_MODEL_REF_RATES = {
+    "kimi-k3.2-flash": OC_REF_RATES["opencode-go/kimi-k3.2-flash"],
+    "kimi-k3": OC_REF_RATES["opencode-go/kimi-k3"],
+    "crux-alpha-free": OC_REF_RATES["opencode/crux-alpha-free"],
+    "mimo-v2.6-flash-free": OC_REF_RATES["opencode/mimo-v2.6-flash-free"],
+    "mimo-v2-flash-free": OC_REF_RATES["opencode/mimo-v2-flash-free"],
+    "mimo-v2.6-flash": OC_REF_RATES["opencode-go/mimo-v2.6-flash"],
+}
+
+TOKEN_BUCKETS = ("input", "output", "reasoning", "cache_read", "cache_write")
+
+# Meta hasil collect_opencode terakhir (model tanpa tarif, sesi paling awal).
+LAST_OC_META = {"unknown_models": {}, "earliest_session_ms": 0}
 
 ANTRI_WINDOW_MS = 90_000
 
@@ -126,6 +160,18 @@ def ts_seconds(msg_bytes):
     return sec * 1000 + nsec // 1_000_000
 
 
+def new_source_bucket():
+    """Sub-total per sumber agent (OpenCode / Antigravity) dalam satu proyek."""
+    return {
+        "input": 0, "output": 0, "reasoning": 0, "cache_read": 0, "cache_write": 0,
+        "tokens_total": 0,
+        "cost_native_usd": 0.0,
+        "cost_est_usd": 0.0,
+        "sessions": 0,
+        "conversations": 0,
+    }
+
+
 def new_bucket(project):
     return {
         "project": project,
@@ -133,11 +179,147 @@ def new_bucket(project):
         "tokens_total": 0,
         "cost_native_usd": 0.0,
         "cost_est_usd": 0.0,
+        "cost_est_oc_usd": 0.0,
+        "cost_est_agy_usd": 0.0,
         "cost_usd": 0.0,
         "active_ms": 0,
         "sessions_oc": 0,
         "conversations_agy": 0,
+        "oc": new_source_bucket(),
+        "agy": new_source_bucket(),
     }
+
+
+def oc_model_key(d):
+    """(providerID, modelID) dari data pesan assistant (objek model atau field datar)."""
+    m = d.get("model") if isinstance(d.get("model"), dict) else {}
+    prov = d.get("providerID") or m.get("providerID") or ""
+    mid = d.get("modelID") or m.get("id") or ""
+    return (str(prov), str(mid))
+
+
+def oc_ref_rate(prov, mid):
+    r = OC_REF_RATES.get(f"{prov}/{mid}")
+    if r is None:
+        r = OC_MODEL_REF_RATES.get(mid)
+    return r
+
+
+def oc_ref_cost(a, rate):
+    """$ referensi untuk bucket token a; reasoning dihargai sebagai output."""
+    return (a["input"] * rate["input"]
+            + (a["output"] + a["reasoning"]) * rate["output"]
+            + a["cache_read"] * rate["cache_read"]
+            + a["cache_write"] * rate["cache_write"]) / 1_000_000.0
+
+
+def collect_oc_message_models(con):
+    """Agregat bucket token per sesi per model dari pesan assistant.
+
+    Dedupe per ID pesan sehingga tidak ada double-count. Mengembalikan
+    {session_id: {(providerID, modelID): {bucket: int}}}.
+    """
+    per_session = {}
+    seen = set()
+    q = "SELECT id, session_id, data FROM session_message WHERE type = 'assistant'"
+    for msg_id, sid, raw in con.execute(q):
+        if msg_id in seen:
+            continue
+        seen.add(msg_id)
+        try:
+            d = json.loads(raw)
+        except Exception:
+            continue
+        t = d.get("tokens")
+        if not isinstance(t, dict):
+            continue
+        cache = t.get("cache") if isinstance(t.get("cache"), dict) else {}
+        models = per_session.setdefault(sid, {})
+        a = models.setdefault(oc_model_key(d), dict.fromkeys(TOKEN_BUCKETS, 0))
+        a["input"] += int(t.get("input") or 0)
+        a["output"] += int(t.get("output") or 0)
+        a["reasoning"] += int(t.get("reasoning") or 0)
+        a["cache_read"] += int(cache.get("read") or 0)
+        a["cache_write"] += int(cache.get("write") or 0)
+    return per_session
+
+
+def oc_session_ref_costs(con, per_session=None):
+    """Biaya referensi ($) per sesi OpenCode + model tanpa tarif.
+
+    Token dihargai per model dari pesan assistant. Sisa positif antara kolom
+    ringkasan session_v2 dan jumlah pesan (giliran yang masih berjalan) dihargai
+    dengan tarif model dominan sesi, sehingga konsisten dengan total token yang
+    tampil tanpa menghitung ganda.
+    """
+    if per_session is None:
+        per_session = collect_oc_message_models(con)
+    costs = {}
+    unknown = {}
+    q = """
+        SELECT s.id, COALESCE(s.model, ''),
+               COALESCE(s.tokens_input, 0), COALESCE(s.tokens_output, 0), COALESCE(s.tokens_reasoning, 0),
+               COALESCE(s.tokens_cache_read, 0), COALESCE(s.tokens_cache_write, 0)
+        FROM session_v2 s
+    """
+    for sid, model_raw, ti, to, tr, tcr, tcw in con.execute(q):
+        summary = {"input": int(ti or 0), "output": int(to or 0), "reasoning": int(tr or 0),
+                   "cache_read": int(tcr or 0), "cache_write": int(tcw or 0)}
+        models = per_session.get(sid) or {}
+        sums = dict.fromkeys(TOKEN_BUCKETS, 0)
+        dominant = None
+        dominant_total = -1
+        ref = 0.0
+        for key, a in models.items():
+            tot = sum(a.values())
+            for k in TOKEN_BUCKETS:
+                sums[k] += a[k]
+            if tot > dominant_total:
+                dominant_total = tot
+                dominant = key
+            rate = oc_ref_rate(*key)
+            if rate is None:
+                if tot:
+                    name = f"{key[0]}/{key[1]}"
+                    unknown[name] = unknown.get(name, 0) + tot
+                continue
+            ref += oc_ref_cost(a, rate)
+        if dominant is None:
+            try:
+                mo = json.loads(model_raw) if model_raw else {}
+                if not isinstance(mo, dict):
+                    mo = {}
+            except Exception:
+                mo = {}
+            dominant = (str(mo.get("providerID") or ""), str(mo.get("id") or ""))
+        rate = oc_ref_rate(*dominant)
+        if rate is not None:
+            residual = {k: max(0, summary[k] - sums[k]) for k in TOKEN_BUCKETS}
+            ref += oc_ref_cost(residual, rate)
+        elif not models:
+            tot = sum(summary.values())
+            if tot:
+                name = f"{dominant[0]}/{dominant[1]}"
+                unknown[name] = unknown.get(name, 0) + tot
+        costs[sid] = ref
+    return costs, unknown
+
+
+def compute_all():
+    """Kumpulkan OC + AGY (masing-masing toleran kegagalan), finalize, plus meta OC."""
+    buckets = {}
+    try:
+        collect_opencode(buckets)
+    except Exception:
+        pass
+    try:
+        collect_antigravity(buckets)
+    except Exception:
+        pass
+    projects, totals = finalize_buckets(buckets)
+    totals["oc_models_without_rate"] = dict(LAST_OC_META.get("unknown_models") or {})
+    totals["oc_earliest_session_ms"] = int(LAST_OC_META.get("earliest_session_ms") or 0)
+    return projects, totals
 
 
 def collect_opencode(buckets):
@@ -168,6 +350,17 @@ def collect_opencode(buckets):
         except Exception:
             pass
 
+        try:
+            ref_costs, unknown = oc_session_ref_costs(con)
+        except Exception:
+            ref_costs, unknown = {}, {}
+        LAST_OC_META["unknown_models"] = unknown
+        try:
+            row_min = con.execute("SELECT MIN(time_created) FROM session_v2").fetchone()
+            LAST_OC_META["earliest_session_ms"] = int((row_min or [0])[0] or 0)
+        except Exception:
+            LAST_OC_META["earliest_session_ms"] = 0
+
         q_s = """
             SELECT s.id,
                    COALESCE(NULLIF(s.directory, ''), (SELECT p.worktree FROM project p WHERE p.id = s.project_id)) AS folder,
@@ -181,14 +374,15 @@ def collect_opencode(buckets):
             if not p:
                 continue
             b = buckets.setdefault(p, new_bucket(p))
-            b["sessions_oc"] += 1
-            b["input"] += int(ti or 0)
-            b["output"] += int(to or 0)
-            b["reasoning"] += int(tr or 0)
-            b["cache_read"] += int(tcr or 0)
-            b["cache_write"] += int(tcw or 0)
-            c = float(cost or 0.0)
-            b["cost_native_usd"] += c
+            oc = b["oc"]
+            oc["sessions"] += 1
+            oc["input"] += int(ti or 0)
+            oc["output"] += int(to or 0)
+            oc["reasoning"] += int(tr or 0)
+            oc["cache_read"] += int(tcr or 0)
+            oc["cache_write"] += int(tcw or 0)
+            oc["cost_native_usd"] += float(cost or 0.0)
+            oc["cost_est_usd"] += float(ref_costs.get(sid, 0.0))
             b["active_ms"] += max(0, int(dur_by_session.get(sid, 0)))
     except Exception:
         pass
@@ -269,12 +463,13 @@ def collect_antigravity(buckets):
                 continue
             folder = folder or f"(Tanpa folder) {cid[:8]}"
             b = buckets.setdefault(folder, new_bucket(folder))
-            b["conversations_agy"] += 1
-            b["input"] += inp
-            b["cache_read"] += cr
-            b["output"] += out
+            ag = b["agy"]
+            ag["conversations"] += 1
+            ag["input"] += inp
+            ag["cache_read"] += cr
+            ag["output"] += out
             est = (inp * AGY_REF_IN + cr * AGY_REF_CR + out * AGY_REF_OUT) / 1_000_000.0
-            b["cost_est_usd"] += est
+            ag["cost_est_usd"] += est
             b["active_ms"] += active_ms
         except Exception:
             pass
@@ -290,11 +485,24 @@ def finalize_buckets(buckets):
     totals = new_bucket("__all__")
     for p, b in buckets.items():
         b["name"] = os.path.basename(p.rstrip("/")) or p
-        b["tokens_total"] = b["input"] + b["output"] + b["reasoning"] + b["cache_read"] + b["cache_write"]
-        b["cost_usd"] = b["cost_native_usd"] + b["cost_est_usd"]
-        # bulatkan nilai uang ke 6 desimal agar bersih
-        for k in ("cost_native_usd", "cost_est_usd", "cost_usd"):
-            b[k] = round(b[k], 6)
+        for src in ("oc", "agy"):
+            s = b[src]
+            s["tokens_total"] = sum(s[k] for k in TOKEN_BUCKETS)
+            s["cost_native_usd"] = round(s["cost_native_usd"], 6)
+            s["cost_est_usd"] = round(s["cost_est_usd"], 6)
+        # Field datar lama dipertahankan = jumlah kedua sumber (kompatibel main.js).
+        for k in TOKEN_BUCKETS:
+            b[k] = b["oc"][k] + b["agy"][k]
+        b["tokens_total"] = sum(b[k] for k in TOKEN_BUCKETS)
+        b["sessions_oc"] = b["oc"]["sessions"]
+        b["conversations_agy"] = b["agy"]["conversations"]
+        b["cost_native_usd"] = round(b["oc"]["cost_native_usd"] + b["agy"]["cost_native_usd"], 6)
+        b["cost_est_oc_usd"] = b["oc"]["cost_est_usd"]
+        b["cost_est_agy_usd"] = b["agy"]["cost_est_usd"]
+        # cost_est_usd kini = total estimasi referensi (OpenCode + Antigravity);
+        # rumus cost_usd = native + estimasi tidak berubah.
+        b["cost_est_usd"] = round(b["cost_est_oc_usd"] + b["cost_est_agy_usd"], 6)
+        b["cost_usd"] = round(b["cost_native_usd"] + b["cost_est_usd"], 6)
         b["active_ms"] = int(b["active_ms"])
         if b["tokens_total"] == 0 and b["active_ms"] == 0 and b["cost_usd"] == 0:
             continue
@@ -302,16 +510,28 @@ def finalize_buckets(buckets):
     out_list.sort(key=lambda b: b["tokens_total"], reverse=True)
 
     for b in out_list:
-        for k in ("input", "output", "reasoning", "cache_read", "cache_write", "tokens_total"):
+        for k in TOKEN_BUCKETS + ("tokens_total",):
             totals[k] += b[k]
-        for k in ("cost_native_usd", "cost_est_usd", "cost_usd"):
+        for k in ("cost_native_usd", "cost_est_usd", "cost_usd", "cost_est_oc_usd", "cost_est_agy_usd"):
             totals[k] += b[k]
         totals["active_ms"] += b["active_ms"]
         totals["sessions_oc"] += b["sessions_oc"]
         totals["conversations_agy"] += b["conversations_agy"]
+        for src in ("oc", "agy"):
+            ts = totals[src]
+            bs = b[src]
+            for k in TOKEN_BUCKETS + ("tokens_total",):
+                ts[k] += bs[k]
+            ts["cost_native_usd"] += bs["cost_native_usd"]
+            ts["cost_est_usd"] += bs["cost_est_usd"]
+            ts["sessions"] += bs["sessions"]
+            ts["conversations"] += bs["conversations"]
     totals["project_count"] = len(out_list)
-    for k in ("cost_native_usd", "cost_est_usd", "cost_usd"):
+    for k in ("cost_native_usd", "cost_est_usd", "cost_usd", "cost_est_oc_usd", "cost_est_agy_usd"):
         totals[k] = round(totals[k], 6)
+    for src in ("oc", "agy"):
+        totals[src]["cost_native_usd"] = round(totals[src]["cost_native_usd"], 6)
+        totals[src]["cost_est_usd"] = round(totals[src]["cost_est_usd"], 6)
     return out_list, totals
 
 
@@ -345,10 +565,7 @@ def compute_antri_workers():
 
 
 def main():
-    buckets = {}
-    collect_opencode(buckets)
-    collect_antigravity(buckets)
-    projects, totals = finalize_buckets(buckets)
+    projects, totals = compute_all()
     print(json.dumps({
         "ok": True,
         "generated_at_ms": int(time.time() * 1000),
@@ -356,6 +573,8 @@ def main():
         "totals": totals,
         "antri_workers": compute_antri_workers(),
         "agy_ref_rates_per_m": {"input": AGY_REF_IN, "cache_read": AGY_REF_CR, "output": AGY_REF_OUT},
+        "oc_ref_rates_per_m": OC_REF_RATES,
+        "oc_ref_source": OC_REF_SOURCE,
     }, ensure_ascii=False))
 
 

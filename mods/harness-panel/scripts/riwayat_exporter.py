@@ -189,16 +189,10 @@ def fmt_compact(n):
 
 
 def compute_usage():
-    buckets = {}
     try:
-        usage_stats.collect_opencode(buckets)
+        return usage_stats.compute_all()
     except Exception:
-        pass
-    try:
-        usage_stats.collect_antigravity(buckets)
-    except Exception:
-        pass
-    return usage_stats.finalize_buckets(buckets)
+        return [], {}
 
 
 def base_name(p):
@@ -325,6 +319,13 @@ def collect_opencode_history():
         except Exception:
             dur = {}
 
+        # Biaya referensi $ per sesi OpenCode (tarif models.dev), konsisten
+        # dengan total Estimasi Referensi OpenCode pada blok Penggunaan.
+        try:
+            ref_costs, _unknown = usage_stats.oc_session_ref_costs(con)
+        except Exception:
+            ref_costs = {}
+
         for row in con.execute(OC_SESSION_SQL):
             (sid, slug, title, folder, agent, model_raw, parent_id,
              time_created, time_updated, cost,
@@ -351,7 +352,7 @@ def collect_opencode_history():
                 "cache_read": int(tcr or 0),
                 "cache_write": int(tcw or 0),
                 "cost_native": float(cost or 0.0),
-                "cost_est": 0.0,
+                "cost_est": float(ref_costs.get(sid, 0.0)),
             })
     except Exception:
         return recs
@@ -950,8 +951,21 @@ def build_legend_body():
 
 def build_usage_body(projects_u, totals_u):
     c_nat_t = float(totals_u.get("cost_native_usd") or 0)
-    c_est_t = float(totals_u.get("cost_est_usd") or 0)
-    c_tot_t = float(totals_u.get("cost_usd") or 0)
+    c_est_oc = float(totals_u.get("cost_est_oc_usd") or 0)
+    c_est_agy = float(totals_u.get("cost_est_agy_usd") or 0)
+    c_est_t = round(c_est_oc + c_est_agy, 6)
+    c_tot_t = round(c_nat_t + c_est_t, 6)
+
+    oc = totals_u.get("oc") or {}
+    agy = totals_u.get("agy") or {}
+    oc_sessions = int(oc.get("sessions") or totals_u.get("sessions_oc") or 0)
+    agy_convs = int(agy.get("conversations") or totals_u.get("conversations_agy") or 0)
+    _e_ms = int(totals_u.get("oc_earliest_session_ms") or 0)
+    if _e_ms:
+        _e = wib_dt(_e_ms)
+        earliest_txt = f"{_e.day} {BULAN_ID[_e.month]} {_e.year}"
+    else:
+        earliest_txt = "-"
 
     lines = [
         "## Penggunaan Token, Biaya, dan Waktu",
@@ -960,23 +974,48 @@ def build_usage_body(projects_u, totals_u):
         "",
         "| Metrik | Nilai |",
         "|---|---:|",
-        f"| **Total Token (semua jenis bucket)** | **{fmt_int(totals_u.get('tokens_total', 0))}** |",
-        f"| Token Input (tanpa cache) | {fmt_int(totals_u.get('input', 0))} |",
-        f"| Token Cache Read | {fmt_int(totals_u.get('cache_read', 0))} |",
-        f"| Token Output | {fmt_int(totals_u.get('output', 0))} |",
-        f"| Token Reasoning | {fmt_int(totals_u.get('reasoning', 0))} |",
-        f"| Token Cache Write | {fmt_int(totals_u.get('cache_write', 0))} |",
+        f"| **Total Token Gabungan (OpenCode + Antigravity)** | **{fmt_int(totals_u.get('tokens_total', 0))}** |",
+        f"| Jumlah Sesi OpenCode | {oc_sessions} |",
+        f"| **Total Token OpenCode** | **{fmt_int(oc.get('tokens_total', 0))}** |",
+        f"| Token OpenCode — Input (tanpa cache) | {fmt_int(oc.get('input', 0))} |",
+        f"| Token OpenCode — Cache Read | {fmt_int(oc.get('cache_read', 0))} |",
+        f"| Token OpenCode — Output | {fmt_int(oc.get('output', 0))} |",
+        f"| Token OpenCode — Reasoning | {fmt_int(oc.get('reasoning', 0))} |",
+        f"| Token OpenCode — Cache Write | {fmt_int(oc.get('cache_write', 0))} |",
+        f"| Jumlah Percakapan Antigravity | {agy_convs} |",
+        f"| **Total Token Antigravity** | **{fmt_int(agy.get('tokens_total', 0))}** |",
         f"| Biaya Native ($) dari Provider | {fmt_usd(c_nat_t)} |",
-        f"| Estimasi Referensi ($) Antigravity | {fmt_usd(c_est_t)} |",
-        f"| **Total Biaya ($)** | **{fmt_usd(c_tot_t)}** |",
+        f"| Estimasi Referensi OpenCode ($) | {fmt_usd(c_est_oc)} |",
+        f"| Estimasi Referensi Antigravity ($) | {fmt_usd(c_est_agy)} |",
+        f"| **Total Estimasi Referensi ($)** | **{fmt_usd(c_est_t)}** |",
+        f"| **Total Biaya ($) (Native + Estimasi Referensi)** | **{fmt_usd(c_tot_t)}** |",
         f"| **Total Waktu Aktif (Hari/Jam/Menit)** | **{fmt_dur(totals_u.get('active_ms', 0))}** |",
         f"| Jumlah Folder Proyek | {totals_u.get('project_count', 0)} |",
         "",
+        "> [!info] Perbandingan dengan OpenCode Console",
+        "> Estimasi Referensi OpenCode memakai tarif models.dev — katalog harga yang juga dipakai "
+        "OpenCode untuk angka $ di Console — sehingga setara dengan angka Console; ini nilai "
+        "pembanding harga API, bukan tagihan tambahan di luar paket langganan. "
+        f"Data OpenCode lokal di perangkat ini baru dimulai {earliest_txt}, sedangkan Console "
+        "mencakup periode tagihan/akun yang lebih luas dan sesi yang masih berjalan, "
+        "sehingga total token di Console bisa lebih besar daripada total token lokal di atas.",
+        "",
+    ]
+    unknown = totals_u.get("oc_models_without_rate") or {}
+    if unknown:
+        names = ", ".join(sorted(unknown)[:6])
+        lines.extend([
+            f"> [!warning] Model OpenCode tanpa tarif referensi ({names}): token tetap dihitung "
+            "pada total, biaya referensinya belum dihitung. Perbarui `OC_REF_RATES` di "
+            "`usage_stats.py` dari models.dev bila model ini dipakai terus.",
+            "",
+        ])
+    lines.extend([
         "### Tabel Penggunaan per Proyek",
         "",
         "| Proyek | Token Total | Biaya Total ($) | Waktu Aktif (Hari/Jam/Menit) | Sumber Agent | Direktori |",
         "|---|---:|---:|---|---|---|",
-    ]
+    ])
     if projects_u:
         for p in projects_u:
             oc_n = int(p.get("sessions_oc") or 0)
@@ -1003,10 +1042,14 @@ def build_usage_body(projects_u, totals_u):
         "",
         "| Komponen | Penjelasan |",
         "|---|---|",
-        "| Token Total | Jumlah seluruh bucket token yang tercatat pada log sesi (input + output + reasoning + cache read + cache write, tanpa menghitung ganda bucket yang sama). |",
+        "| Token Gabungan (OpenCode + Antigravity) | Jumlah seluruh bucket token yang tercatat pada log sesi (input + output + reasoning + cache read + cache write, tanpa menghitung ganda bucket yang sama), digabung dari kedua sumber. |",
+        "| Token OpenCode per bucket | Rincian token sesi OpenCode dari `session_v2` per bucket, jumlahnya sama dengan baris Total Token OpenCode. |",
         "| Waktu Aktif | Akumulasi durasi giliran model yang benar-benar bekerja (waktu mulai hingga selesai tiap respons model). **Tidak termasuk** waktu jeda menunggu pengguna berpikir atau mengetik. |",
         "| Biaya Native ($) | Biaya dolar asli yang dilaporkan provider lewat OpenCode. Untuk model langganan (seperti OpenCode Go) nilainya memang dilaporkan `$0.00` karena tidak ditagih per token. |",
-        "| Estimasi Referensi ($) | Estimasi ekuivalen harga API untuk Antigravity memakai tarif referensi `$2` input / `$0,10` cache read / `$10` output per 1 juta token, karena Antigravity menagih kuota langganan bukan per token. Ini nilai ekuivalen referensi, **bukan** tagihan kartu kredit. |",
+        "| Estimasi Referensi OpenCode ($) | Ekuivalen harga API per model memakai tarif models.dev per 1 juta token (reasoning dihargai sebagai output; contoh kimi-k3.2-flash: input `$0,30` / output `$1,20` / cache read `$0,006` / cache write `$0,30`). Nilai pembanding seperti angka $ di OpenCode Console, **bukan** tagihan tambahan di luar paket langganan. |",
+        "| Estimasi Referensi Antigravity ($) | Estimasi ekuivalen harga API untuk Antigravity memakai tarif referensi `$2` input / `$0,10` cache read / `$10` output per 1 juta token, karena Antigravity menagih kuota langganan bukan per token. Nilai pembanding, **bukan** tagihan kartu kredit. |",
+        "| Total Estimasi Referensi ($) | Jumlah Estimasi Referensi OpenCode + Estimasi Referensi Antigravity. |",
+        "| Total Biaya ($) | Biaya Native ($) + Total Estimasi Referensi ($); pada data langganan nilainya sama dengan total referensi karena native `$0,00`. |",
         "",
     ])
     return "\n".join(lines)
